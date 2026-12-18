@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["launcher", "app", "autofish"]
+omit = ["launcher/smoke.py"]
+
+[tool.coverage.report]
+show_missing = true

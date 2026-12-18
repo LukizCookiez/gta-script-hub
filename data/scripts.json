@@ -1,0 +1,19 @@
+[
+  {
+    "id": "auto-fishing",
+    "name": "Auto Fishing",
+    "description": "Auto fishing asli: buka inventory, pakai Cacing, dan ikuti mini-game N/Y/ALT.",
+    "category": "Otomatisasi",
+    "icon": "fish",
+    "path": "auto_fish.py",
+    "custom": false,
+    "demo": false,
+    "integration_version": 1,
+    "modes": [
+      {"id": "full", "label": "Memancing lengkap"},
+      {"id": "bait", "label": "Tes umpan"},
+      {"id": "minigame", "label": "Mini-game saja"},
+      {"id": "selftest", "label": "Selftest tanpa input game"}
+    ]
+  }
+]

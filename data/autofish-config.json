@@ -1,0 +1,37 @@
+{
+  "target_processes": [
+    "gta_sa.exe"
+  ],
+  "hotkey_toggle": "F8",
+  "hotkey_quit": "F10",
+  "cast_enabled": true,
+  "bait_label": "Cacing",
+  "key_pool": [
+    "N",
+    "Y",
+    "ALT"
+  ],
+  "match_threshold": 0.7,
+  "key_hold_ms": 55,
+  "inventory_command": "i",
+  "chat_t_delay_ms": 300,
+  "chat_char_delay_ms": 130,
+  "chat_enter_delay_ms": 480,
+  "open_attempts": 3,
+  "open_timeout_ms": 1800,
+  "reset_delay_ms": 350,
+  "bait_click_delay_ms": 280,
+  "use_retry_ms": 900,
+  "bait_cell": null,
+  "use_button": null,
+  "retry_same_key_ms": 550,
+  "bite_end_gap_ms": 450,
+  "pending_timeout_ms": 3000,
+  "cast_loss_timeout_ms": 800,
+  "after_catch_delay_ms": 1500,
+  "idle_delay_ms": 300,
+  "fail_retry_delay_ms": 900,
+  "max_failed_cycles": 4,
+  "inventory_timeout_ms": 20000,
+  "beep_on_stop": true
+}

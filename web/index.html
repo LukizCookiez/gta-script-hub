@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="hub-token" content="desktop" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>gta-script-hub | Script Launcher</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300dfca'/%3E%3Cpath d='m8 10 6 6-6 6m9 0h7' fill='none' stroke='%230b0d12' stroke-width='3'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="lucide.min.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#view">Lewati navigasi</a>
+    <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+      <a class="brand" href="#dashboard" aria-label="gta-script-hub Dashboard"
+        ><span class="brand-mark" aria-hidden="true">&gt;_</span
+        ><span class="brand-copy"
+          ><strong>gta-script-hub<span class="accent">.</span></strong
+          ><small>SAMP AUTOMATION DESK</small></span
+        ></a
+      >
+      <div class="nav-label">WORKSPACE</div>
+      <nav aria-label="Navigasi utama">
+        <a href="#dashboard" data-page="dashboard"
+          ><span data-icon="dashboard"></span
+          ><span class="nav-text">Dashboard</span
+          ><kbd class="nav-extra">01</kbd></a
+        >
+        <a href="#library" data-page="library"
+          ><span data-icon="library"></span
+          ><span class="nav-text">Script Library</span
+          ><span class="nav-extra count" id="library-count">0</span></a
+        >
+        <a href="#config" data-page="config"
+          ><span data-icon="sliders"></span
+          ><span class="nav-text">Config Editor</span></a
+        >
+        <a href="#console" data-page="console"
+          ><span data-icon="terminal"></span
+          ><span class="nav-text">Live Console</span></a
+        >
+        <div class="nav-divider"></div>
+        <a href="#accounts" data-page="accounts"
+          ><span data-icon="user"></span
+          ><span class="nav-text">Account & Profiles</span></a
+        >
+        <a href="#settings" data-page="settings"
+          ><span data-icon="settings"></span
+          ><span class="nav-text">Settings / Build</span></a
+        >
+      </nav>
+      <section class="monitor" aria-label="System monitor">
+        <div class="monitor-label">
+          SYSTEM MONITOR <span data-icon="activity"></span>
+        </div>
+        <div class="meter-label">
+          <span>System CPU</span><strong id="cpu">…</strong>
+        </div>
+        <meter
+          id="cpu-meter"
+          min="0"
+          max="100"
+          value="0"
+          aria-label="Penggunaan CPU sistem"
+        ></meter>
+        <div class="meter-label">
+          <span>Hub + workers</span><strong id="ram">…</strong>
+        </div>
+        <small class="muted">Penggunaan RAM proses</small>
+      </section>
+      <div class="sidebar-spacer"></div>
+      <button
+        class="collapse-button"
+        id="collapse"
+        aria-label="Ciutkan sidebar"
+        aria-expanded="true"
+      >
+        <span data-icon="panel"></span
+        ><span class="nav-text">Ciutkan sidebar</span>
+      </button>
+      <div class="profile-card">
+        <span class="avatar" id="profile-avatar">?</span>
+        <div class="profile-copy">
+          <strong id="profile-name">Belum masuk</strong
+          ><small id="profile-role">Profil lokal</small>
+        </div>
+        <button
+          class="icon-button"
+          id="switch-account"
+          title="Switch account"
+          aria-label="Switch account"
+        >
+          <span data-icon="switch"></span>
+        </button>
+      </div>
+      <footer class="sidebar-footer">
+        <span>v1.0.0</span><span>LOCAL WORKSPACE</span>
+      </footer>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="top-left">
+          <button
+            class="icon-button mobile-menu"
+            id="mobile-menu"
+            aria-label="Buka navigasi"
+            aria-expanded="false"
+          >
+            <span data-icon="menu"></span></button
+          ><span class="breadcrumb"
+            >Workspace <span>/</span>
+            <strong id="page-label">Dashboard</strong></span
+          ><button
+            class="icon-button quick-search"
+            id="quick-search"
+            aria-label="Cari skrip"
+            title="Cari skrip (Ctrl+K)"
+          >
+            <span data-icon="search"></span>
+          </button>
+        </div>
+        <div class="top-actions">
+          <div class="target-server">
+            <span class="status-dot" id="game-dot"></span
+            ><span id="server-name">Arsy Asia GTA</span
+            ><span class="target-caption" id="game-status"
+              >Memeriksa game…</span
+            >
+          </div>
+          <button class="primary" id="add-script">
+            <span data-icon="plus"></span><span>Add Script</span>
+          </button>
+        </div>
+      </header>
+      <main id="main">
+        <div
+          id="connection-error"
+          class="notice error-notice"
+          role="alert"
+          hidden
+        >
+          <span id="connection-message"></span
+          ><button id="reconnect">Coba lagi</button>
+        </div>
+        <section id="view" tabindex="-1" aria-label="Halaman aktif">
+          <div class="loading">
+            <span class="spinner"></span>
+            <h1>Memuat workspace</h1>
+            <p>Membaca script library dan profil lokal…</p>
+          </div>
+        </section>
+        <section
+          class="console-panel"
+          id="console-panel"
+          aria-labelledby="console-heading"
+        >
+          <header class="console-header">
+            <div class="console-title">
+              <span data-icon="terminal"></span>
+              <h2 id="console-heading">Live Console</h2>
+              <span class="console-indicator" id="console-indicator"
+                >READY</span
+              >
+            </div>
+            <div class="console-tools">
+              <label class="sr-only" for="log-script">Filter skrip</label
+              ><select id="log-script">
+                <option value="">Semua skrip</option></select
+              ><label class="sr-only" for="log-level">Filter level log</label
+              ><select id="log-level">
+                <option value="">Semua level</option>
+                <option>INFO</option>
+                <option>OK</option>
+                <option>WARN</option>
+                <option>ERROR</option>
+                <option>ACTION</option></select
+              ><button
+                class="icon-button"
+                id="export-logs"
+                aria-label="Export log"
+                title="Export log"
+              >
+                <span data-icon="download"></span></button
+              ><button
+                class="icon-button"
+                id="clear-logs"
+                aria-label="Bersihkan tampilan log"
+                title="Bersihkan tampilan log"
+              >
+                <span data-icon="trash"></span></button
+              ><button
+                class="icon-button"
+                id="expand-console"
+                aria-label="Perbesar console"
+                title="Perbesar console"
+                aria-expanded="false"
+              >
+                <span data-icon="expand"></span>
+              </button>
+            </div>
+          </header>
+          <div
+            class="console-output"
+            id="log-output"
+            tabindex="0"
+            aria-label="Log proses, tekan Tab untuk keluar"
+          >
+            <p class="console-empty">
+              Belum ada output. Jalankan satu skrip untuk mulai memantau log.
+            </p>
+          </div>
+          <footer class="console-footer">
+            <span id="log-count">0 baris</span><span>stdout + stderr</span
+            ><button id="follow-logs" class="text-button" aria-pressed="true">
+              <span class="status-dot"></span><span>Auto-scroll aktif</span>
+            </button>
+          </footer>
+        </section>
+        <footer class="workspace-footer">
+          <span><span class="status-dot"></span> Local process engine</span
+          ><span>GTA San Andreas <span class="separator">/</span> SAMP</span>
+        </footer>
+      </main>
+    </div>
+    <dialog id="modal" aria-labelledby="modal-title">
+      <div id="modal-content"></div>
+    </dialog>
+    <div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  </body>
+</html>

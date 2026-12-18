@@ -1,0 +1,411 @@
+"""Entry point bot yang bisa dipanggil dari CLI, GUI (thread), atau tes.
+
+run_fishing(cfg=None, ...)    siklus lengkap: buka tas, pakai umpan, mini-game
+run_inventory(cfg=None, ...)  hanya buka tas + pakai umpan lalu selesai
+run_minigame(cfg=None, ...)   hanya mini-game (casting manual)
+run_replay(folder, cfg, ...)  uji offline dari folder frame
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+from . import winput
+from .bot import Bot, NullActuator, RunResult
+from .config import load_config
+from .vision import ReplaySource, ScreenSource
+
+
+def _stamp(msg: str) -> str:
+    return "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
+
+
+def _logger(log):
+    return log or (lambda msg: print(msg, flush=True))
+
+
+class StatusPump:
+    """Kirim ringkasan status ke GUI, dibatasi agar tidak membanjiri antrean."""
+
+    def __init__(self, on_event):
+        self._on_event = on_event
+        self._key = None
+        self._t = 0.0
+
+    def __call__(self, bot: Bot, focused, paused: bool, force: bool = False):
+        if not self._on_event:
+            return
+        key = (
+            bot.phase,
+            bot.cycle_count,
+            bot.catches,
+            bot.key_presses,
+            bot.cycle_failures,
+            focused,
+            paused,
+        )
+        now = time.monotonic()
+        if not force and key == self._key and now - self._t < 0.5:
+            return
+        self._key, self._t = key, now
+        try:
+            self._on_event(
+                {
+                    "type": "status",
+                    "phase": bot.phase,
+                    "cycles": bot.cycle_count,
+                    "catches": bot.catches,
+                    "presses": bot.key_presses,
+                    "failures": bot.cycle_failures,
+                    "focused": focused,
+                    "paused": bool(paused),
+                }
+            )
+        except Exception:
+            pass
+
+
+async def _run_live_async(
+    mode, cfg, log, stop_event, pause_event, on_event
+) -> RunResult:
+    winput.enable_dpi_awareness()
+    src = ScreenSource()
+    try:
+        return await _run_live_loop(
+            mode, cfg, log, stop_event, pause_event, on_event, src
+        )
+    finally:
+        src.close()
+
+
+async def _run_live_loop(
+    mode, cfg, log, stop_event, pause_event, on_event, src
+) -> RunResult:
+    bot = Bot(cfg, log=log)
+    toggle_name = cfg.get("hotkey_toggle", "F8")
+    quit_name = cfg.get("hotkey_quit", "F10")
+    try:
+        toggle_vk = winput.key_spec(toggle_name)[0]
+    except ValueError:
+        log(_stamp("Hotkey %s tidak dikenal - pakai F8" % toggle_name))
+        toggle_vk, toggle_name = winput.key_spec("F8")[0], "F8"
+    try:
+        quit_vk = winput.key_spec(quit_name)[0]
+    except ValueError:
+        log(_stamp("Hotkey %s tidak dikenal - pakai F10" % quit_name))
+        quit_vk, quit_name = winput.key_spec("F10")[0], "F10"
+    targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
+    no_cast = not cfg.get("cast_enabled", True)
+
+    log("=" * 64)
+    log(
+        " Auto Fishing - Arsy Asia SAMP (%s)"
+        % ("mini-game saja" if mode == "minigame" else "memancing lengkap")
+    )
+    log(" Target: %s | pool tombol: %s" % (", ".join(targets), ", ".join(bot.key_pool)))
+    log(" %s = mulai/jeda | %s = keluar | Ctrl+C = keluar" % (toggle_name, quit_name))
+    if no_cast:
+        log(" Mode tanpa buka tas: hanya mini-game (casting manual)")
+    log("=" * 64)
+
+    pump = StatusPump(on_event)
+    prev_toggle = prev_quit = False
+    focus_warned = False
+    cancelled = False
+    paused = False
+    tick_errors = 0
+
+    while not bot.stopped:
+        if stop_event.is_set():
+            bot.stop("dihentikan dari aplikasi")
+            cancelled = True
+            break
+        tg = winput.key_down(toggle_vk)
+        if tg and not prev_toggle:
+            if pause_event is not None:
+                if pause_event.is_set():
+                    pause_event.clear()
+                else:
+                    pause_event.set()
+            else:
+                bot.paused = not bot.paused
+            log(
+                _stamp(
+                    "DIJEDA"
+                    if (
+                        bot.paused or (pause_event is not None and pause_event.is_set())
+                    )
+                    else "MULAI"
+                )
+            )
+            winput.beep(
+                660
+                if (bot.paused or (pause_event is not None and pause_event.is_set()))
+                else 990,
+                120,
+            )
+        prev_toggle = tg
+        qt = winput.key_down(quit_vk)
+        if qt and not prev_quit:
+            bot.stop("keluar lewat %s" % quit_name)
+            cancelled = True
+            break
+        prev_quit = qt
+
+        paused = bool(bot.paused or (pause_event is not None and pause_event.is_set()))
+        if not paused:
+            rect = winput.foreground_game_rect(targets)
+            if rect is None:
+                if not focus_warned:
+                    log(
+                        _stamp(
+                            "Menunggu jendela game aktif (sekarang: %s)"
+                            % winput.foreground_process_name()
+                        )
+                    )
+                    focus_warned = True
+                pump(bot, False, False)
+                await asyncio.sleep(0.1)
+                continue
+            focus_warned = False
+            try:
+                frame = src.grab_frame(rect)
+                bot.client_origin = (rect[0], rect[1])
+                await bot.tick(time.monotonic(), frame)
+                tick_errors = 0
+            except Exception as exc:
+                log(_stamp("error tick: %r" % exc))
+                tick_errors += 1
+                if tick_errors >= 4:
+                    raise RuntimeError(
+                        "capture/tick gagal 4 kali berturut-turut"
+                    ) from exc
+                await asyncio.sleep(0.2)
+            pump(bot, True, False)
+        else:
+            pump(bot, None, True)
+        await asyncio.sleep(0.004)
+
+    pump(bot, None, paused, force=True)
+    if cfg.get("beep_on_stop", True):
+        winput.beep(440, 350)
+    log(
+        _stamp(
+            "Riwayat: siklus=%d, mini-game=%d, tombol ditekan=%d"
+            % (bot.cycle_count, bot.catches, bot.key_presses)
+        )
+    )
+    log(_stamp("Alasan berhenti: %s" % (bot.stop_reason or "-")))
+    return RunResult(
+        mode=mode,
+        ok=bot.stop_ok,
+        reason=bot.stop_reason or "-",
+        cycles=bot.cycle_count,
+        catches=bot.catches,
+        presses=bot.key_presses,
+        failures=bot.cycle_failures,
+        cancelled=cancelled,
+    )
+
+
+async def _run_inventory_async(cfg, log, stop_event, on_event) -> RunResult:
+    winput.enable_dpi_awareness()
+    src = ScreenSource()
+    try:
+        return await _run_inventory_loop(cfg, log, stop_event, on_event, src)
+    finally:
+        src.close()
+
+
+async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
+    cfg = dict(cfg)
+    cfg["cast_enabled"] = False
+    bot = Bot(cfg, log=log)
+    targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
+    timeout = cfg.get("inventory_timeout_ms", 20000) / 1000.0
+    quit_name = cfg.get("hotkey_quit", "F10")
+    try:
+        quit_vk = winput.key_spec(quit_name)[0]
+    except ValueError:
+        quit_name = "F10"
+        quit_vk = winput.key_spec(quit_name)[0]
+    cmd = cfg.get("inventory_command", "i")
+
+    log("=" * 64)
+    log(
+        ' Tes Umpan - buka inventaris ("/%s") lalu klik %s + Gunakan'
+        % (cmd, cfg.get("bait_label", "Cacing"))
+    )
+    log(" Target: %s | %s = keluar" % (", ".join(targets), quit_name))
+    log("=" * 64)
+
+    pump = StatusPump(on_event)
+    t0 = time.monotonic()
+    bot._begin_cycle(time.monotonic())
+    focus_warned = False
+    cancelled = False
+    ok = False
+    reason = ""
+    tick_errors = 0
+
+    while True:
+        if stop_event.is_set():
+            reason, cancelled = "dihentikan dari aplikasi", True
+            break
+        if winput.key_down(quit_vk):
+            reason, cancelled = "keluar lewat %s" % quit_name, True
+            break
+        if time.monotonic() - t0 > timeout:
+            reason = "tes umpan melebihi %.0f dtk" % timeout
+            break
+        rect = winput.foreground_game_rect(targets)
+        if rect is None:
+            if not focus_warned:
+                log(
+                    _stamp(
+                        "Menunggu jendela game aktif (sekarang: %s)"
+                        % winput.foreground_process_name()
+                    )
+                )
+                focus_warned = True
+            pump(bot, False, False)
+            await asyncio.sleep(0.1)
+            continue
+        focus_warned = False
+        try:
+            frame = src.grab_frame(rect)
+            bot.client_origin = (rect[0], rect[1])
+            await bot.tick(time.monotonic(), frame)
+            tick_errors = 0
+        except Exception as exc:
+            log(_stamp("error tick: %r" % exc))
+            tick_errors += 1
+            if tick_errors >= 4:
+                raise RuntimeError("capture/tick gagal 4 kali berturut-turut") from exc
+            await asyncio.sleep(0.2)
+            continue
+        pump(bot, True, False)
+        if bot.phase == bot.PENDING:
+            ok, reason = True, "umpan berhasil dipakai"
+            break
+        if bot.phase == bot.IDLE and bot.cycle_failures > 0:
+            reason = bot.last_failure or "gagal membuka inventaris / memakai umpan"
+            break
+        await asyncio.sleep(0.004)
+
+    if ok:
+        log(_stamp("Selesai: " + reason))
+    else:
+        log(_stamp(("Dihentikan: " if cancelled else "Gagal: ") + reason))
+    return RunResult(
+        mode="inventory",
+        ok=ok,
+        reason=reason,
+        cycles=bot.cycle_count,
+        failures=bot.cycle_failures,
+        cancelled=cancelled,
+    )
+
+
+def _run_mode(
+    mode,
+    cfg=None,
+    config_file=None,
+    log=None,
+    stop_event=None,
+    pause_event=None,
+    on_event=None,
+) -> RunResult:
+    log = _logger(log)
+    cfg = dict(cfg) if cfg is not None else load_config(config_file, log=log)
+    if mode == "minigame":
+        cfg["cast_enabled"] = False
+    return asyncio.run(
+        _run_live_async(
+            mode, cfg, log, stop_event or threading.Event(), pause_event, on_event
+        )
+    )
+
+
+def run_fishing(
+    cfg=None,
+    *,
+    config_file=None,
+    log=None,
+    stop_event=None,
+    pause_event=None,
+    on_event=None,
+) -> RunResult:
+    """Bot lengkap: buka tas -> pakai umpan -> mini-game, mengulang sampai dihentikan."""
+    return _run_mode(
+        "fishing", cfg, config_file, log, stop_event, pause_event, on_event
+    )
+
+
+def run_minigame(
+    cfg=None,
+    *,
+    config_file=None,
+    log=None,
+    stop_event=None,
+    pause_event=None,
+    on_event=None,
+) -> RunResult:
+    """Hanya mini-game; casting/buka tas dilakukan manual."""
+    return _run_mode(
+        "minigame", cfg, config_file, log, stop_event, pause_event, on_event
+    )
+
+
+def run_inventory(
+    cfg=None, *, config_file=None, log=None, stop_event=None, on_event=None
+) -> RunResult:
+    """Tes cepat: buka inventaris, klik Cacing + Gunakan, lalu selesai."""
+    log = _logger(log)
+    cfg = dict(cfg) if cfg is not None else load_config(config_file, log=log)
+    return asyncio.run(
+        _run_inventory_async(cfg, log, stop_event or threading.Event(), on_event)
+    )
+
+
+async def run_replay(folder: str, cfg: dict, dt: float = 0.1, verbose: bool = True):
+    """Uji offline dari folder frame; mengembalikan Bot (untuk diperiksa tes)."""
+    src = ReplaySource(folder)
+    bot = Bot(cfg, quiet=True)
+    bot.act = NullActuator(bot)
+    t0 = 0.0
+    bot.clock = lambda: t0
+    bot.phase_time = 0.0
+    print("Replay %d frame %dx%d, dt=%.2fs" % (len(src.files), src.W, src.H, dt))
+
+    prev_phase = None
+    for i, _f in enumerate(src.files):
+        src.index = i
+        now = i * dt
+        t0 = now
+        await bot.tick(now, src.grab_frame())
+        if bot.phase != prev_phase:
+            if verbose:
+                print("  t=%.2f -> %s" % (now, bot.phase))
+            prev_phase = bot.phase
+        if bot.stopped:
+            break
+
+    print(
+        "Siklus: %d | mini-game selesai: %d | tombol ditekan: %d | kegagalan: %d"
+        % (bot.cycle_count, bot.catches, bot.key_presses, bot.cycle_failures)
+    )
+    print(
+        "Aksi tercatat: %d (key=%d, click=%d)"
+        % (
+            len(bot.actions),
+            sum(1 for a in bot.actions if a[1] == "key"),
+            sum(1 for a in bot.actions if a[1] == "click"),
+        )
+    )
+    if verbose:
+        for a in bot.actions[:25]:
+            print("  ", a)
+    return bot
