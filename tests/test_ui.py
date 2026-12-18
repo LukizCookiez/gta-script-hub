@@ -64,6 +64,46 @@ def nav(page, name):
     expect(page.locator("h1")).to_have_text(name)
 
 
+def test_dashboard_restart_switch_persists_and_recovers_from_save_failure(ui, controller):
+    page, errors = ui
+    toggle = page.get_by_role("switch", name="Auto-restart Auto Fishing", exact=True)
+    expect(toggle).to_be_disabled()
+    add_profile(page, "Restart Operator")
+    expect(toggle).not_to_be_checked()
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(toggle).to_be_checked()
+    expect(toggle).to_be_enabled()
+    expect(toggle).to_be_focused()
+    assert controller.invoke("bootstrap")["data"]["config"]["script_auto_restart"] == {
+        "auto-fishing": True
+    }
+    page.reload()
+    expect(toggle).to_be_checked()
+    expect(page.locator('[data-card="auto-fishing"]')).to_contain_text(
+        "Run/Restart berikutnya"
+    )
+    page.route(
+        "**/api",
+        lambda route: route.fulfill(
+            json={"ok": False, "error": "Penyimpanan gagal: disk penuh."}
+        ),
+    )
+    toggle.uncheck()
+    expect(page.locator("#toasts")).to_contain_text("gagal")
+    expect(toggle).to_be_checked()
+    page.unroute("**/api")
+    toggle.uncheck()
+    expect(toggle).to_be_enabled()
+    page.reload()
+    expect(toggle).not_to_be_checked()
+    for width, height in ((1380, 960), (1024, 768), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(ARTIFACTS / f"command-hub-{width}.png"), full_page=True)
+    assert errors == []
+
+
 def test_real_backend_ui_workflows(ui, controller, tmp_path):
     page, errors = ui
     wait_source = tmp_path / "qa_wait.py"
