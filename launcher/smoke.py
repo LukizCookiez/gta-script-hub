@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 
+from launcher.version import APP_VERSION
+
 
 def smoke_test(controller) -> dict:
     profile = controller.invoke(
@@ -59,6 +61,7 @@ def smoke_test(controller) -> dict:
         and sum("Template " in row["message"] for row in fishing_logs) == 8
     )
     return {
+        "version": APP_VERSION,
         "ok": state.get("status") == "stopped"
         and state.get("exit_code") == 0
         and len(snapshot.get("logs", [])) >= 2

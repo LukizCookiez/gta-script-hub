@@ -14,7 +14,7 @@ from app import AppController
 def controller(tmp_path):
     app = AppController(tmp_path)
     yield app
-    app.manager.shutdown()
+    app.shutdown()
     for handler in app.logger.handlers[:]:
         handler.close()
         app.logger.removeHandler(handler)

@@ -2,11 +2,25 @@
 
 Launcher desktop Windows untuk mengelola banyak skrip Python dari satu dashboard. Tersedia Run, Stop, Restart, retry saat crash, live console, import skrip, editor config, dan profil lokal dengan preset terpisah.
 
-**Executable:** `gta-script-hub.exe`, langsung di folder utama proyek. Jalankan `build.bat` untuk membuat atau memperbaruinya setelah clone. Tutup launcher yang sedang berjalan sebelum mengganti `.exe`. Windows memerlukan Microsoft Edge WebView2 Runtime. Python tidak diperlukan pada komputer pengguna untuk menjalankan build tersebut.
+Untuk laptop pengguna, gunakan installer dari [Releases privat](https://github.com/LukizCookiez/gta-script-hub/releases) dengan akun GitHub yang sama dan memiliki akses repository. Untuk rilis pertama, unduh `GTA-Script-Hub-Setup-1.0.0.exe` dan `SHA256SUMS`, cocokkan hash, lalu jalankan setup. Python tidak diperlukan. Installer memasang aplikasi per pengguna dan menawarkan bootstrapper Microsoft bila WebView2 belum tersedia; pengunduhan runtime memerlukan internet. Build awal belum ditandatangani dan dapat memunculkan peringatan SmartScreen. Lihat [panduan uji laptop](docs/CLIENT_TESTING.md) sebelum memasang.
+
+Developer tetap dapat membuat satu executable portable `gta-script-hub.exe` pada root melalui `build.bat`. Tutup launcher dan worker sebelum mengganti file tersebut. Sumber versi aplikasi adalah `APP_VERSION` pada `launcher/version.py`. Publikasi rilis pertama dan pengujian manual laptop belum dinyatakan selesai oleh panduan ini.
 
 **Auto Fishing kini memakai engine asli dari `macro-sanandreas`**, berikut delapan template dan seluruh preset sumber. Mode lengkap membuka chat/inventory, memakai Cacing, lalu membaca mini-game N/Y/ALT. Mode Tes umpan dan Mini-game saja juga tersedia. Pilih **Selftest tanpa input game** dari pengaturan kartu untuk menguji dependency, template, urutan input, dan capture tanpa mengirim tombol. Hanya Auto Fishing yang dibundel; tidak ada modul demo. Skrip lain dapat diimpor melalui Script Library.
 
 Pemetaan file, perubahan adapter, serta bukti bahwa sumber tetap utuh tersedia di [MIGRATION_AUTOFISH.md](docs/MIGRATION_AUTOFISH.md).
+
+## Update dari repository privat
+
+Repository dan aset rilis tetap privat. Di laptop, login browser ke akun GitHub yang sama untuk mengunduh installer pertama. Untuk update dalam aplikasi, lakukan pengaturan sekali di aplikasi desktop:
+
+1. Di GitHub, buka Settings akun, Developer settings, Personal access tokens, lalu Fine-grained tokens. Buat token dengan resource owner `LukizCookiez`, akses **Only select repositories** untuk `gta-script-hub`, dan repository permission **Contents: Read-only**. Izin Metadata read-only dapat disertakan otomatis oleh GitHub; tidak perlu izin tulis.
+2. Buka Settings aplikasi, bagian **Pembaruan aplikasi**. Masukkan token ke kolom password **GitHub PAT**, lalu pilih **Hubungkan GitHub**. Jangan kirim token melalui chat, issue, screenshot, atau log.
+3. Token disimpan dengan Windows DPAPI untuk pengguna Windows yang sedang masuk. Login GitHub di browser saja tidak mengautentikasi updater. Hubungkan kembali bila token kedaluwarsa/dicabut atau memakai pengguna Windows lain; jangan menganggap salinan data kredensial akan bekerja pada laptop lain.
+
+Alur update memeriksa rilis saat startup dan setiap enam jam selama aplikasi berjalan. Tombol **Periksa update** menjalankan pemeriksaan manual. Kartu di sudut aplikasi menampilkan versi, detail rilis, unduhan, progres, dan tindakan instalasi. Instalasi memerlukan konfirmasi; aplikasi menghentikan worker dan menutup dirinya sebelum setup berjalan. Simpan perubahan Config Editor terlebih dahulu karena UI mencegah instalasi saat config belum disimpan. Profil dan preset di `%APPDATA%\gta-script-hub` dipertahankan.
+
+Alur ini masih memerlukan [pengujian laptop online/offline dan upgrade lintas versi](docs/CLIENT_TESTING.md). Tidak adanya jaringan atau akses GitHub harus tampil sebagai kegagalan pemeriksaan, bukan bukti bahwa versi sudah terbaru. Catatan perubahan tersedia di [CHANGELOG.md](CHANGELOG.md); maintainer mengikuti [panduan rilis](docs/RELEASING.md).
 
 ## Mulai memakai aplikasi
 
@@ -49,6 +63,9 @@ Buka `http://127.0.0.1:8765`. Preview memvalidasi Host, Origin, dan token per pr
 
 ```text
 gta-script-hub/
+├── .github/
+│   ├── ISSUE_TEMPLATE/bug_report.yml # Form bug tanpa log pribadi
+│   └── workflows/                  # checks.yml dan release.yml
 ├── app.py                         # Bootstrap desktop, allowlisted bridge, preview HTTP, worker dispatch
 ├── autofish/                      # Engine asli, vision, input Win32, adapter hub, validasi, path
 ├── assets/autofish/                # Delapan template PNG hasil migrasi
@@ -60,6 +77,11 @@ gta-script-hub/
 │   ├── script_registry.py         # Manifest, import, validasi path
 │   ├── process_manager.py         # Supervisor per skrip, state, retry, streaming log
 │   ├── process_job.py             # Windows Job Object untuk seluruh turunan worker
+│   ├── version.py                 # APP_VERSION dan repository update
+│   ├── updater.py                 # Periksa rilis privat dan unduh installer
+│   ├── update_credentials.py      # Penyimpanan token Windows DPAPI per pengguna
+│   ├── update_install.py          # Handoff instalasi setelah aplikasi ditutup
+│   ├── desktop_instance.py        # Penguncian instance desktop
 │   └── smoke.py                   # Probe worker dalam build frozen
 ├── scripts/
 │   ├── auto_fish.py               # Adapter worker Auto Fishing
@@ -76,6 +98,9 @@ gta-script-hub/
 ├── tests/                         # Unit, integrasi proses, keamanan preview, UI Playwright
 ├── tools/
 │   ├── gta-script-hub.spec          # Konfigurasi bundle PyInstaller
+│   ├── build_installer.ps1        # Bungkus executable menjadi installer Windows
+│   ├── installer.iss              # Setup Inno per pengguna dan bootstrapper WebView2
+│   ├── verify_installer.ps1       # Verifikasi hash serta siklus install/uninstall
 │   ├── verify_build.py            # Jalankan worker frozen dari direktori berbeda
 │   ├── verify_desktop.py          # Verifikasi UI development/.exe pada WebView2
 │   ├── verify_migration.py        # Hash sumber/aset/config dan kesetaraan AST bot
@@ -84,7 +109,10 @@ gta-script-hub/
 │   ├── MIGRATION_AUTOFISH.md
 │   ├── DESIGN.md
 │   ├── SCRIPT_CONTRACT.md
+│   ├── CLIENT_TESTING.md
+│   ├── RELEASING.md
 │   └── VERIFICATION.md
+├── CHANGELOG.md
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── pyproject.toml
@@ -97,6 +125,7 @@ gta-script-hub/
     ├── test-data/                 # Data uji manual yang diarsipkan
     ├── desktop/                   # Report dan screenshot WebView2
     ├── migration/                 # Bukti migrasi Auto Fishing
+    ├── release/                   # Installer, checksum, dan metadata build
     └── ui/                        # Report dan screenshot browser
 ```
 
@@ -121,6 +150,8 @@ Untuk verifikasi UI desktop tambahan:
 
 Tool tersebut membuka jendela aplikasi sementara dengan port debugging lokal yang dipilih otomatis, menguji dua worker, lalu menutupnya. Mode biasa tidak mengaktifkan port debugging. Build saat ini belum ditandatangani dengan sertifikat code-signing.
 
+Untuk membuat installer dari source, jalankan `powershell -NoProfile -File tools\build_installer.ps1`; hasilnya berada di `artifacts/release/`. Jalankan `powershell -NoProfile -File tools\verify_installer.ps1` untuk memeriksa versi dan hash. Instruksi CI, uji siklus instalasi, dan promosi file yang sama ke Releases ada di [RELEASING.md](docs/RELEASING.md).
+
 ## Riwayat update dengan Git
 
 Git menyimpan versi kode, aset bawaan, dokumentasi, dan pengujian. File `.exe`, folder `artifacts/`, environment Python, serta cache diabaikan. Simpan perubahan yang sudah diperiksa sebagai commit:
@@ -139,7 +170,7 @@ Saat mengembangkan aplikasi, jalankan `.venv\Scripts\python.exe app.py` dan buka
 
 Script yang diimpor melalui Add Script berada di `%APPDATA%\gta-script-hub\scripts`, di luar repository. Simpan sumber script tersebut di repository bila ingin riwayatnya tercatat juga. Add Script menyalin file; perubahan pada sumber di repository tidak otomatis memperbarui salinan yang sudah diimpor.
 
-Repository lokal belum merupakan backup di GitHub. Untuk backup jarak jauh, hubungkan remote dan push ke repository tujuan.
+Remote `origin` mengarah ke repository privat `LukizCookiez/gta-script-hub`. Hanya commit yang sudah di-push tersimpan di remote; profil, preset, token lokal, executable, dan artefak yang diabaikan Git memerlukan penanganan terpisah. Installer dibagikan melalui Releases privat.
 
 ## Data pengguna dan pemulihan
 
@@ -168,7 +199,7 @@ $env:GTA_SCRIPT_HUB_DATA_DIR = "D:\HubTestData"
 .venv\Scripts\python.exe app.py
 ```
 
-Backup folder data untuk memindahkan akun dan skrip. JSON rusak menghasilkan error yang terlihat dan tidak ditimpa dengan default. Pulihkan file dari backup atau perbaiki JSON, lalu buka ulang aplikasi. Jangan menjalankan dua instance menggunakan folder data yang sama karena penyimpanan belum memakai kunci lintas proses. Folder `runs` menyimpan arsip sesi dan dapat dibersihkan saat aplikasi ditutup; retensi total disk belum otomatis.
+Backup folder data untuk memindahkan profil dan skrip. Token updater dilindungi DPAPI pengguna Windows; hubungkan GitHub lagi pada pengguna/perangkat baru dan jangan menaruh token di backup teks biasa. JSON rusak menghasilkan error yang terlihat dan tidak ditimpa dengan default. Pulihkan file dari backup atau perbaiki JSON, lalu buka ulang aplikasi. Hindari dua proses development memakai direktori data yang sama. Folder `runs` menyimpan arsip sesi dan dapat dibersihkan saat aplikasi ditutup; retensi total disk belum otomatis. Upgrade dan uninstall mempertahankan data pengguna; penghapusan data pribadi dilakukan terpisah oleh pemiliknya.
 
 ## Menambah skrip
 

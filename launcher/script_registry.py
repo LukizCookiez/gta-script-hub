@@ -33,38 +33,64 @@ class ScriptRegistry:
         if not isinstance(entries, list):
             raise ValueError("Registry harus berupa array berisi maksimal 100 skrip.")
         bundled = read_json(self.resources / "data" / "scripts.json")
-        replacement = next(entry for entry in bundled if entry["id"] == "auto-fishing")
+        self._validate_entries(bundled)
+        defaults = {
+            entry["id"]: entry for entry in bundled if entry.get("custom") is False
+        }
+        remaining = []
+        ids: set[str] = set()
         fishing_changed = False
-        for index, entry in enumerate(entries):
+        demos_removed = False
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                raise ValueError("ID skrip tidak valid.")
+            script_id = entry["id"]
+            if script_id in ids:
+                raise ValueError("Registry memiliki ID duplikat.")
+            ids.add(script_id)
+            replacement = defaults.get(script_id)
+            if replacement is not None and entry.get("custom") is not False:
+                raise ValueError(
+                    f"ID skrip {script_id} berbenturan dengan skrip custom/lokal. "
+                    "Ubah ID skrip lokal sebelum memperbarui registry."
+                )
             if (
-                isinstance(entry, dict)
-                and entry.get("id") == "auto-fishing"
+                replacement is not None
+                and script_id == "auto-fishing"
                 and entry.get("custom") is False
                 and entry.get("demo") is True
                 and entry.get("path") == "auto_fish.py"
             ):
-                entries[index] = replacement
                 fishing_changed = True
-                break
-        remaining = [
-            entry
-            for entry in entries
-            if not (
-                isinstance(entry, dict)
-                and entry.get("id") in self.LEGACY_DEMO_IDS
+            if (
+                replacement is None
+                and script_id in self.LEGACY_DEMO_IDS
                 and entry.get("custom") is False
+            ):
+                demos_removed = True
+                continue
+            # Only current bundled IDs establish ownership; unknown local entries stay.
+            remaining.append(replacement if replacement is not None else entry)
+        remaining.extend(entry for key, entry in defaults.items() if key not in ids)
+        if len(remaining) > 100:
+            raise ValueError(
+                "Pembaruan registry melebihi maksimal 100 skrip. "
+                "Hapus sebagian skrip lokal sebelum memperbarui; data belum diubah."
             )
-        ]
-        demos_removed = len(remaining) != len(entries)
+        self._validate_entries(remaining)
         if fishing_changed:
             self._backup("scripts.before-autofish-v1.bak")
         if demos_removed:
             self._backup("scripts.before-demo-removal.bak")
-        if fishing_changed or demos_removed:
+        if remaining != entries:
             write_json(self.path, remaining)
 
     def load(self) -> list[dict[str, Any]]:
         entries = read_json(self.path)
+        self._validate_entries(entries)
+        return entries
+
+    def _validate_entries(self, entries: Any) -> None:
         if not isinstance(entries, list) or len(entries) > 100:
             raise ValueError("Registry harus berupa array berisi maksimal 100 skrip.")
         ids: set[str] = set()
@@ -73,7 +99,6 @@ class ScriptRegistry:
             if entry["id"] in ids:
                 raise ValueError("Registry memiliki ID duplikat.")
             ids.add(entry["id"])
-        return entries
 
     def get(self, script_id: str) -> dict[str, Any]:
         for entry in self.load():

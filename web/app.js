@@ -89,6 +89,8 @@ const state = {
   dirty: false,
   configDraft: null,
   lastSave: null,
+  update: null,
+  updateBusy: false,
 };
 
 async function api(operation, payload = {}) {
@@ -165,6 +167,7 @@ function toast(message, error = false) {
 
 function updateShell() {
   const profile = currentProfile();
+  $("#app-version").textContent = state.data.build.version ? `v${state.data.build.version}` : "";
   $("#library-count").textContent = state.data.scripts.length;
   $("#profile-name").textContent = profile?.username || "Belum masuk";
   $("#profile-role").textContent = profile
@@ -265,6 +268,190 @@ function renderSettings() {
   return `${heading("Settings / Build", "Preferensi tampilan dan informasi aplikasi desktop.")}<div class="two-column"><section class="panel"><div class="panel-header"><h2>Workspace</h2>${icon("settings")}</div><label class="checkbox-field"><input type="checkbox" id="motion-setting" ${document.body.classList.contains("no-motion") ? "" : "checked"}>Animasi dan indikator bergerak</label><p class="field-help">Pengaturan reduced motion sistem selalu dihormati.</p><dl class="info-list"><dt>Versi</dt><dd>${esc(build.version)}</dd><dt>Runtime</dt><dd>Python ${esc(build.python)} / PyWebView</dd><dt>Mode</dt><dd>${build.frozen ? "Desktop executable (.exe)" : "Development"}</dd><dt>Data pengguna</dt><dd><code>${esc(state.data.data_dir)}</code></dd><dt>Log diagnostik</dt><dd><code>launcher.log</code>, rotasi maksimal 3 file.</dd></dl></section><section class="panel"><div class="panel-header"><h2>Build Windows .exe</h2>${icon("code")}</div><p class="field-help">Dari folder proyek, jalankan:</p><code class="settings-code">build.bat</code><p class="field-help">Hasil: <code>gta-script-hub.exe</code> di folder utama proyek. Build menjalankan smoke test worker, config, dan aset secara otomatis.</p><code class="settings-code">.venv\\Scripts\\python.exe app.py</code><p class="field-help">WebView2 Runtime diperlukan di Windows. Modul Python custom memakai dependency yang sudah dibundel; tambah dependency dan build ulang bila perlu.</p></section></div><section class="panel"><div class="panel-header"><h2>Kontrak skrip custom</h2></div><p class="field-help">Worker menerima <code>--config</code>, <code>--stop-file</code>, dan <code>--mode</code>. Periksa stop-file secara berkala dan flush stdout agar log langsung tampil. Mulai dengan template di Script Library.</p><div class="form-actions"><button data-template>${icon("plus")} Buat template skrip</button></div></section>`;
 }
 
+function desktopUpdatesAllowed() {
+  return !!state.data?.build.frozen && !!window.pywebview?.api;
+}
+
+function renderUpdateSettings() {
+  return `<section class="panel update-settings" aria-labelledby="updates-heading"><div class="panel-header"><div><h2 id="updates-heading">Pembaruan aplikasi</h2><p>Rilis privat · LukizCookiez/gta-script-hub</p></div>${icon("download")}</div><p id="updates-status" role="status" aria-live="polite"></p><p id="updates-error" class="form-error" hidden></p><p class="field-help" id="updates-preview" ${desktopUpdatesAllowed() ? "hidden" : ""}>Hubungkan GitHub dan pasang update melalui aplikasi desktop .exe. Preview / development tidak menerima kredensial atau memasang update.</p><div class="update-settings-actions"><button id="updates-check">${icon("restart")} Periksa update</button><button id="updates-show">Detail rilis</button><button id="updates-disconnect">Putuskan GitHub</button></div><form id="updates-connect-form" autocomplete="off" ${desktopUpdatesAllowed() ? "" : "hidden"}><p class="field-help" id="updates-token-help">Gunakan fine-grained GitHub Personal Access Token (PAT) dari akun yang memiliki akses repositori. Pilih hanya <strong>LukizCookiez/gta-script-hub</strong> dan izin <strong>Contents: Read-only</strong>. Masukkan sekali untuk menghubungkan update privat.</p><div class="field"><label for="updates-token">GitHub PAT</label><input id="updates-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="updates-token-help" required maxlength="512"></div><button type="submit" class="primary">Hubungkan GitHub</button><p id="updates-connect-error" class="form-error" role="alert"></p></form></section>`;
+}
+
+const updateStatusNames = {
+  disconnected: "GitHub belum terhubung.",
+  idle: "Siap memeriksa update. Akses GitHub diverifikasi saat pemeriksaan.",
+  checking: "Memeriksa rilis terbaru…",
+  current: "Aplikasi sudah versi terbaru.",
+  available: "Versi baru tersedia untuk diunduh.",
+  downloading: "Mengunduh update… Kamu dapat melanjutkan bekerja.",
+  ready: "Unduhan selesai. Update siap dipasang.",
+  installing: "Menghentikan skrip dan menutup aplikasi untuk memasang update…",
+  error: "Pembaruan gagal. Periksa koneksi dan akses GitHub, lalu coba lagi.",
+};
+
+function setUpdateText(selector, value) {
+  const node = $(selector);
+  if (node && node.textContent !== value) node.textContent = value;
+}
+
+function updateBytes(value) {
+  const bytes = Math.max(0, Number(value) || 0);
+  return bytes >= 1048576
+    ? `${(bytes / 1048576).toFixed(1)} MB`
+    : `${Math.round(bytes / 1024)} KB`;
+}
+
+function focusUpdateFallback() {
+  const settings = $('nav [data-page="settings"]');
+  (settings.getClientRects().length ? settings : $("#mobile-menu")).focus();
+}
+
+function renderUpdate() {
+  const update = state.update || { status: "disconnected" };
+  const status = update.status;
+  const busy = state.updateBusy || ["checking", "downloading", "installing"].includes(status);
+  const message = updateStatusNames[status] || "Status update belum tersedia.";
+  const visible = !!update.version && !update.dismissed &&
+    ["available", "downloading", "ready", "installing", "error"].includes(status);
+  const card = $("#update-card");
+  const returnFocus = !visible && card.contains(document.activeElement);
+  card.hidden = !visible;
+  if (returnFocus) focusUpdateFallback();
+  document.body.classList.toggle("update-visible", visible);
+  setUpdateText("#update-title", status === "installing" ? "Memasang update" : status === "ready" ? "Siap dipasang" : status === "error" ? "Update perlu dicoba lagi" : "Update tersedia");
+  setUpdateText("#update-version", `${update.current_version || state.data?.build.version || ""} → ${update.version || ""}`);
+  const notes = String(update.notes || "Catatan rilis belum tersedia.");
+  setUpdateText("#update-notes", notes.length > 240 ? `${notes.slice(0, 240)}…` : notes);
+  setUpdateText("#update-status", message);
+  setUpdateText("#update-card-error", String(update.error || ""));
+  $("#update-card-error").hidden = !update.error;
+  $("#update-progress-wrap").hidden = status !== "downloading";
+  const total = Math.max(0, Number(update.total_bytes) || 0);
+  const downloaded = Math.max(0, Number(update.downloaded_bytes) || 0);
+  const progress = $("#update-progress");
+  if (total) progress.value = Math.min(100, downloaded / total * 100);
+  else progress.removeAttribute("value");
+  setUpdateText("#update-progress-text", total
+    ? `${Math.min(100, Math.floor(downloaded / total * 100))}% · ${updateBytes(downloaded)} / ${updateBytes(total)}`
+    : `${updateBytes(downloaded)} diunduh · ukuran belum diketahui`);
+  const action = $("#update-action");
+  setUpdateText("#update-action", status === "installing" ? "Menutup aplikasi…" : status === "ready" ? "Pasang & tutup aplikasi" : status === "downloading" ? "Mengunduh…" : status === "error" ? "Coba lagi" : "Unduh update");
+  action.disabled = busy || !desktopUpdatesAllowed() || !update.connected ||
+    (status === "ready" && !update.install_enabled);
+  $("#update-later").disabled = state.updateBusy || status === "installing";
+  setUpdateText("#updates-status", `${message}${update.version ? ` Versi ${update.version}.` : ""}${update.current_version ? ` Terpasang: ${update.current_version}.` : ""}`);
+  setUpdateText("#updates-error", String(update.error || ""));
+  if ($("#updates-error")) $("#updates-error").hidden = !update.error;
+  if ($("#updates-check")) {
+    setUpdateText("#updates-action", action.textContent);
+    $("#updates-action").hidden = !update.version || !["available", "downloading", "ready", "installing", "error"].includes(status);
+    $("#updates-action").disabled = action.disabled;
+    $("#updates-check").disabled = busy || !update.connected;
+    $("#updates-show").hidden = !update.version;
+    $("#updates-disconnect").hidden = !update.connected;
+    $("#updates-disconnect").disabled = state.updateBusy || !desktopUpdatesAllowed() || ["downloading", "installing"].includes(status);
+    $("#updates-connect-form").hidden = !desktopUpdatesAllowed() || !!update.connected;
+    $("#updates-connect-form button").disabled = state.updateBusy;
+  }
+}
+
+function acceptUpdate(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return;
+  state.update = snapshot.update || snapshot;
+  if (state.data) state.data.update = state.update;
+  renderUpdate();
+}
+
+async function updateCommand(operation) {
+  if (state.updateBusy) return;
+  if (["download_update", "disconnect_updates", "install_update"].includes(operation) && !desktopUpdatesAllowed()) return;
+  state.updateBusy = true;
+  renderUpdate();
+  try {
+    const result = await api(operation);
+    if (operation === "install_update" && result === false)
+      throw new Error("Pemasangan belum dimulai. Coba lagi dari pembaruan aplikasi.");
+    if (operation !== "install_update") acceptUpdate(result);
+    return true;
+  } catch (error) {
+    if (operation === "install_update") modalError(error.message);
+    else toast(error.message, true);
+    return false;
+  } finally {
+    state.updateBusy = false;
+    renderUpdate();
+  }
+}
+
+function openUpdateDetails() {
+  const update = state.update;
+  if (!update?.version) return;
+  modal(`Rilis ${esc(update.version)}`, `Versi terpasang: ${esc(update.current_version || state.data.build.version)}`,
+    `${update.published_at ? `<p class="field-help">Diterbitkan: ${esc(update.published_at)}</p>` : ""}<div class="release-notes" tabindex="0" aria-label="Catatan rilis lengkap">${esc(update.notes || "Catatan rilis belum tersedia.")}</div><div class="modal-footer"><button data-close>Tutup detail</button></div>`);
+}
+
+function confirmUpdateInstall() {
+  if (!desktopUpdatesAllowed() || state.updateBusy || state.update?.status !== "ready" || !state.update.install_enabled) return;
+  if (state.dirty) {
+    modal("Simpan config sebelum memasang", "Perubahan config kamu belum disimpan.",
+      `<p>Simpan perubahan melalui Config Editor, lalu pilih Pasang lagi. Pemasangan dibatalkan sampai config tersimpan.</p><div class="modal-footer"><button data-close>Batal</button><button id="update-open-config" class="primary">Buka Config Editor</button></div>`);
+    $("#update-open-config").onclick = () => {
+      closeModal();
+      location.hash = "config";
+    };
+    return;
+  }
+  modal("Pasang update sekarang?", `Versi ${esc(state.update.version)}`,
+    `<p>Pemasangan akan menghentikan semua skrip yang berjalan dan menutup aplikasi. Aplikasi akan terbuka kembali secara otomatis setelah update selesai.</p><p id="modal-error" class="form-error" role="alert"></p><div class="modal-footer"><button data-close>Batal</button><button id="update-confirm-install" class="primary">Hentikan skrip & pasang</button></div>`);
+  $("#update-confirm-install").onclick = async () => {
+    if (state.dirty || state.update?.status !== "ready" || !state.update.install_enabled) {
+      modalError("Status berubah. Tutup dialog, simpan config bila perlu, lalu coba lagi.");
+      return;
+    }
+    const button = $("#update-confirm-install");
+    button.disabled = true;
+    if (await updateCommand("install_update")) closeModal();
+    else button.disabled = false;
+  };
+}
+
+function bindUpdateSettings() {
+  $(".update-settings-actions").insertAdjacentHTML("afterbegin", '<button id="updates-action" class="primary">Unduh update</button>');
+  $("#updates-action").onclick = handleUpdateAction;
+  $("#updates-check").onclick = () => updateCommand("check_update");
+  $("#updates-show").onclick = openUpdateDetails;
+  $("#updates-disconnect").onclick = () => updateCommand("disconnect_updates");
+  $("#updates-connect-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const input = $("#updates-token");
+    let token = input.value.trim();
+    input.value = "";
+    if (!desktopUpdatesAllowed() || state.updateBusy || !token) {
+      token = "";
+      return;
+    }
+    state.updateBusy = true;
+    setUpdateText("#updates-connect-error", "");
+    renderUpdate();
+    try {
+      const request = api("connect_updates", { token });
+      token = "";
+      acceptUpdate(await request);
+    } catch {
+      setUpdateText("#updates-connect-error", "GitHub tidak dapat dihubungkan. Periksa akses repositori, izin, dan masa berlaku PAT, lalu masukkan ulang.");
+    } finally {
+      token = "";
+      input.value = "";
+      state.updateBusy = false;
+      renderUpdate();
+    }
+  };
+}
+
+function handleUpdateAction() {
+  if (state.update?.status === "ready") confirmUpdateInstall();
+  else updateCommand(state.update?.status === "error" ? "check_update" : "download_update");
+}
+
 function renderPage(animate = false) {
   if (!state.data) return;
   const renderers = {
@@ -280,6 +467,8 @@ function renderPage(animate = false) {
       ),
   };
   $("#view").innerHTML = renderers[state.page]();
+  if (state.page === "settings")
+    $(".page-heading", $("#view")).insertAdjacentHTML("afterend", renderUpdateSettings());
   $("#view").classList.toggle("view-enter", animate);
   $("#page-label").textContent = pageNames[state.page];
   document.title = `${pageNames[state.page]} | gta-script-hub`;
@@ -295,6 +484,7 @@ function renderPage(animate = false) {
   $("#console-panel").hidden = !["dashboard", "console"].includes(state.page);
   bindPage();
   updateRuntime();
+  renderUpdate();
 }
 
 function bindPage() {
@@ -335,6 +525,7 @@ function bindPage() {
   );
   bindList();
   if (state.page === "config") bindConfig();
+  if (state.page === "settings") bindUpdateSettings();
   const motion = $("#motion-setting");
   if (motion)
     motion.onchange = () => {
@@ -908,6 +1099,7 @@ function setFollow(value) {
     : "Auto-scroll dijeda";
 }
 function applySnapshot(data) {
+  if (data.update) acceptUpdate(data.update);
   const previous = state.states;
   state.states = data.states;
   for (const [id, run] of Object.entries(data.states))
@@ -938,6 +1130,7 @@ function applySnapshot(data) {
 }
 function replaceBootstrap(data) {
   state.data = data;
+  state.update = data.update || null;
   state.configDraft = null;
   state.dirty = false;
   state.states = data.states;
@@ -1002,6 +1195,16 @@ function focusSearch() {
 
 async function boot() {
   hydrateIcons();
+  new ResizeObserver(([entry]) => {
+    if (!$("#update-card").hidden)
+      document.body.style.setProperty("--update-card-space", `${entry.target.offsetHeight + 48}px`);
+  }).observe($("#update-card"));
+  $("#update-details").onclick = openUpdateDetails;
+  $("#update-later").onclick = async () => {
+    if (await updateCommand("dismiss_update"))
+      focusUpdateFallback();
+  };
+  $("#update-action").onclick = handleUpdateAction;
   document.body.classList.toggle(
     "no-motion",
     getPreference("motion") === "off",

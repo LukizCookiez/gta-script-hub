@@ -23,6 +23,8 @@ from launcher.process_manager import ProcessManager
 from launcher.profile_store import ProfileStore
 from launcher.script_registry import ScriptRegistry
 from launcher.storage import write_json
+from launcher.updater import UpdateService
+from launcher.version import APP_VERSION
 
 
 class AppController:
@@ -57,6 +59,14 @@ class AppController:
         )
         self.logger.addHandler(handler)
         self._cpu_times = psutil.cpu_times()
+        self.updater = UpdateService(
+            self.root,
+            install_enabled=bool(getattr(sys, "frozen", False))
+            and (Path(sys.executable).parent / "unins000.exe").is_file(),
+        )
+        self._installing = False
+        self._install_error = ""
+        self._closed = threading.Event()
 
     def invoke(self, operation: str, payload: Any = None) -> dict[str, Any]:
         """The web bridge exposes one allowlisted, validated entry point."""
@@ -72,7 +82,8 @@ class AppController:
                     "ok": True,
                     "data": {
                         **self.manager.snapshot(since),
-                        "metrics": self._read_metrics(),
+                         "metrics": self._read_metrics(),
+                         "update": self._update_snapshot(),
                     },
                 }
             with self._mutation_lock:
@@ -91,6 +102,12 @@ class AppController:
                     "add_script": self._add_script,
                     "create_template": self._create_template,
                     "export_logs": self._export_logs,
+                    "check_update": self._check_update,
+                    "download_update": self._download_update,
+                    "dismiss_update": lambda _: self.updater.dismiss(),
+                    "connect_updates": self._connect_updates,
+                    "disconnect_updates": self._disconnect_updates,
+                    "install_update": self._install_update,
                 }
                 if operation not in operations:
                     raise ValueError("Operasi tidak dikenal.")
@@ -145,12 +162,93 @@ class AppController:
             "build": {
                 "frozen": bool(getattr(sys, "frozen", False)),
                 "python": sys.version.split()[0],
-                "version": "1.0.0",
+                "version": APP_VERSION,
                 "executable": str(Path(sys.executable)),
             },
             **self.manager.snapshot(),
             "metrics": self._read_metrics(),
+            "update": self._update_snapshot(),
         }
+
+    def _update_snapshot(self) -> dict:
+        snapshot = self.updater.snapshot()
+        if self._install_error:
+            snapshot.update(error=self._install_error)
+        if self._installing:
+            snapshot.update(status="installing")
+        return snapshot
+
+    def _require_update_desktop(self) -> None:
+        if not self.window or not getattr(sys, "frozen", False):
+            raise ValueError("Hubungkan GitHub dan pasang update dari aplikasi desktop terpasang.")
+
+    def _connect_updates(self, payload: dict) -> dict:
+        self._require_update_desktop()
+        self._install_error = ""
+        result = self.updater.set_token(payload.get("token"))
+        self.updater.check()
+        return result
+
+    def _check_update(self, _: dict) -> dict:
+        self._install_error = ""
+        return self.updater.check()
+
+    def _download_update(self, _: dict) -> dict:
+        self._install_error = ""
+        return self.updater.download()
+
+    def _disconnect_updates(self, _: dict) -> dict:
+        self._require_update_desktop()
+        self._install_error = ""
+        return self.updater.forget_token()
+
+    def _install_update(self, _: dict) -> bool:
+        self._require_update_desktop()
+        if self._installing:
+            return True
+        installer = self.updater.prepare_install()
+        self._installing = True
+        self._install_error = ""
+        threading.Thread(
+            target=self._finish_update, args=(installer,), daemon=True,
+        ).start()
+        return True
+
+    def _finish_update(self, installer: Path) -> None:
+        from launcher.update_install import schedule_install
+
+        try:
+            self.manager.stop_all()
+            deadline = time.monotonic() + 15
+            while self.manager.active():
+                if self._closed.wait(0.1):
+                    return
+                if time.monotonic() >= deadline:
+                    raise ValueError("Worker belum berhenti. Hentikan skrip lalu coba pasang update lagi.")
+            with self._mutation_lock:
+                if self._closed.is_set():
+                    return
+                self.updater.prepare_install()
+                schedule_install(installer, Path(sys.executable))
+                self.window.destroy()
+        except Exception:
+            self.logger.error("Serah-terima installer gagal; aplikasi tetap terbuka.")
+            self._install_error = "Pemasangan update belum dimulai. Hentikan skrip dan coba lagi."
+            self._installing = False
+
+    def start_updates(self) -> None:
+        def check_periodically() -> None:
+            while not self._closed.is_set():
+                self.updater.check()
+                if self._closed.wait(6 * 60 * 60):
+                    break
+
+        threading.Thread(target=check_periodically, daemon=True).start()
+
+    def shutdown(self) -> None:
+        self._closed.set()
+        self.updater.shutdown()
+        self.manager.shutdown()
 
     def _launch_args(self, payload: dict) -> tuple:
         profile = self._profile()
@@ -162,6 +260,8 @@ class AppController:
         return entry["id"], self.registry.resolve(entry), mode, config, profile["id"]
 
     def _start(self, payload: dict) -> bool:
+        if self._installing:
+            raise ValueError("Tunggu pemasangan update selesai.")
         self.manager.start(*self._launch_args(payload))
         return True
 
@@ -170,6 +270,8 @@ class AppController:
         return True
 
     def _restart(self, payload: dict) -> bool:
+        if self._installing:
+            raise ValueError("Tunggu pemasangan update selesai.")
         self.manager.restart(*self._launch_args(payload))
         return True
 
@@ -451,6 +553,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.worker:
         return run_worker(args)
+    from launcher.desktop_instance import DesktopInstance
+
+    instance = DesktopInstance()
+    if not args.preview and not args.smoke_test and not instance.acquire():
+        instance.close()
+        return 0
     controller = AppController()
     try:
         if args.smoke_test:
@@ -482,11 +590,13 @@ def main() -> int:
             background_color="#0B0D12",
             text_select=True,
         )
-        controller.window.events.closing += controller.manager.shutdown
+        controller.window.events.closing += controller.shutdown
+        controller.window.events.loaded += controller.start_updates
         webview.start(gui="edgechromium", private_mode=True)
         return 0
     finally:
-        controller.manager.shutdown()
+        controller.shutdown()
+        instance.close()
 
 
 if __name__ == "__main__":

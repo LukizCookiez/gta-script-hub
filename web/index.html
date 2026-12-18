@@ -102,7 +102,7 @@
         </button>
       </div>
       <footer class="sidebar-footer">
-        <span>v1.0.0</span><span>LOCAL WORKSPACE</span>
+        <span id="app-version"></span><span>LOCAL WORKSPACE</span>
       </footer>
     </aside>
     <div class="workspace">
@@ -230,6 +230,15 @@
         </footer>
       </main>
     </div>
+    <aside id="update-card" class="update-card" aria-labelledby="update-title" hidden>
+      <div class="update-heading"><span class="update-mark" data-icon="download"></span><div><p class="update-eyebrow">PEMBARUAN APLIKASI</p><h2 id="update-title">Update tersedia</h2></div></div>
+      <p id="update-version" class="update-version"></p>
+      <p id="update-notes" class="update-notes"></p>
+      <p id="update-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div id="update-progress-wrap" hidden><progress id="update-progress" max="100" aria-label="Progres unduhan update"></progress><p id="update-progress-text" class="mono"></p></div>
+      <p id="update-card-error" class="form-error" hidden></p>
+      <div class="update-actions"><button id="update-details">Detail</button><button id="update-later">Nanti</button><button id="update-action" class="primary">Unduh update</button></div>
+    </aside>
     <dialog id="modal" aria-labelledby="modal-title">
       <div id="modal-content"></div>
     </dialog>

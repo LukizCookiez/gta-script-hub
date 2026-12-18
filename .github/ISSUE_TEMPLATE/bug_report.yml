@@ -1,0 +1,70 @@
+name: Laporan bug
+description: Laporkan masalah installer, aplikasi, atau pembaruan tanpa data pribadi.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tulis langkah dan pesan error yang sudah disamarkan. Jangan unggah log mentah, folder data, config pribadi, kredensial, token, cookie, atau screenshot akun. Repository privat juga bukan tempat menyimpan secret.
+        Lihat docs/CLIENT_TESTING.md untuk pemeriksaan laptop dan penyamaran log.
+  - type: input
+    id: version
+    attributes:
+      label: Versi aplikasi dan installer
+      description: Contoh 1.0.0; sebutkan sumber unduhan tanpa URL bertoken.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows dan perangkat
+      description: Windows 10/11, nomor build, x64, RAM, resolusi dan skala layar. Jangan sertakan serial atau nama akun asli.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Bagian yang bermasalah
+      options:
+        - Instalasi atau WebView2
+        - Profil atau penyimpanan preset
+        - Selftest atau worker
+        - Tampilan aplikasi
+        - Pemeriksaan atau unduhan update
+        - Upgrade atau uninstall
+        - Lainnya
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Langkah reproduksi
+      description: Nomori langkah dari membuka installer/aplikasi hingga masalah muncul. Gunakan nama profil dan server contoh.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Hasil yang diharapkan dan hasil aktual
+      description: Sertakan pesan error yang sudah disamarkan bila perlu. Lampiran log tidak diperlukan.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Kondisi saat kejadian
+      description: Online/offline, WebView2 ada/belum/tidak tahu, install baru/upgrade, dan GTA di depan/tidak berjalan. Untuk update, sebutkan versi asal/tujuan dan apakah akses privat tersedia; jangan sertakan kredensial.
+    validations:
+      required: true
+  - type: input
+    id: checksum
+    attributes:
+      label: SHA-256 installer (opsional)
+      description: Salin hash saja; jangan salin path yang memuat nama akun.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Pemeriksaan sebelum mengirim
+      options:
+        - label: Saya sudah memeriksa isi laporan dan menghapus secret serta data pribadi; saya tidak melampirkan log mentah atau config pribadi.
+          required: true
