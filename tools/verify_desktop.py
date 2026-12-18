@@ -109,7 +109,7 @@ print("[OK] Desktop worker selesai", flush=True)
                 str(
                     args.executable.resolve()
                     if args.executable
-                    else root / "dist" / "gta-script-hub.exe"
+                    else root / "gta-script-hub.exe"
                 )
             ]
             if args.exe

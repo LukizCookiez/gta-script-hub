@@ -2,7 +2,7 @@
 
 Launcher desktop Windows untuk mengelola banyak skrip Python dari satu dashboard. Tersedia Run, Stop, Restart, retry saat crash, live console, import skrip, editor config, dan profil lokal dengan preset terpisah.
 
-**Build terbaru:** `dist/gta-script-hub.exe` (SHA-256 identik dengan salinan di `dist/fishing-integration/gta-script-hub.exe`). Build demo lama disimpan sebagai `dist/gta-script-hub.pre-autofish.exe`. Tutup launcher yang sedang berjalan sebelum mengganti `.exe`. Windows memerlukan Microsoft Edge WebView2 Runtime. Python tidak diperlukan pada komputer pengguna untuk menjalankan build tersebut.
+**Executable:** `gta-script-hub.exe`, langsung di folder utama proyek. Jalankan `build.bat` untuk membuat atau memperbaruinya setelah clone. Tutup launcher yang sedang berjalan sebelum mengganti `.exe`. Windows memerlukan Microsoft Edge WebView2 Runtime. Python tidak diperlukan pada komputer pengguna untuk menjalankan build tersebut.
 
 **Auto Fishing kini memakai engine asli dari `macro-sanandreas`**, berikut delapan template dan seluruh preset sumber. Mode lengkap membuka chat/inventory, memakai Cacing, lalu membaca mini-game N/Y/ALT. Mode Tes umpan dan Mini-game saja juga tersedia. Pilih **Selftest tanpa input game** dari pengaturan kartu untuk menguji dependency, template, urutan input, dan capture tanpa mengirim tombol. Hanya Auto Fishing yang dibundel; tidak ada modul demo. Skrip lain dapat diimpor melalui Script Library.
 
@@ -75,6 +75,7 @@ gta-script-hub/
 │   └── lucide.min.js              # Ikon Lucide 0.468.0, lokal
 ├── tests/                         # Unit, integrasi proses, keamanan preview, UI Playwright
 ├── tools/
+│   ├── gta-script-hub.spec          # Konfigurasi bundle PyInstaller
 │   ├── verify_build.py            # Jalankan worker frozen dari direktori berbeda
 │   ├── verify_desktop.py          # Verifikasi UI development/.exe pada WebView2
 │   ├── verify_migration.py        # Hash sumber/aset/config dan kesetaraan AST bot
@@ -87,14 +88,19 @@ gta-script-hub/
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── pyproject.toml
-├── gta-script-hub.spec
 ├── build.bat
-├── artifacts/                     # Report dan screenshot lokal hasil pengujian
-└── dist/
-    ├── gta-script-hub.exe               # Build terbaru dengan Auto Fishing asli
-    ├── gta-script-hub.pre-autofish.exe  # Build demo sebelumnya
-    └── fishing-integration/             # Salinan identik build terbaru
+├── gta-script-hub.exe              # Satu executable lokal, tidak masuk Git
+└── artifacts/                     # Hasil lokal, tidak masuk Git
+    ├── build/                     # File perantara PyInstaller
+    ├── cache/                     # Cache pytest dan Ruff
+    ├── coverage/                  # Database dan laporan coverage
+    ├── test-data/                 # Data uji manual yang diarsipkan
+    ├── desktop/                   # Report dan screenshot WebView2
+    ├── migration/                 # Bukti migrasi Auto Fishing
+    └── ui/                        # Report dan screenshot browser
 ```
+
+`data/` berisi default bawaan yang masuk Git. Profil, preset pribadi, dan script hasil import disimpan di `%APPDATA%\gta-script-hub`, terpisah dari proyek. `.venv/` tetap di root untuk interpreter lokal. Cache bytecode `__pycache__` dapat dibuat ulang oleh Python dan diabaikan Git.
 
 ## Build `.exe`
 
@@ -102,22 +108,22 @@ gta-script-hub/
 build.bat
 ```
 
-Script menyiapkan dependency, menjalankan PyInstaller, lalu menguji worker frozen menggunakan data sementara. Hasil berada di `dist/gta-script-hub.exe`. Build memakai `console=False`, sehingga tidak membuka CMD untuk setiap worker. Aset dan modul bawaan masuk ke bundle; data pengguna berada di luar bundle.
+Script menyiapkan dependency, menjalankan PyInstaller dengan `tools/gta-script-hub.spec`, lalu menguji worker frozen menggunakan data sementara. Hasil berada di `gta-script-hub.exe` pada root; file perantara berada di `artifacts/build/`. Build memakai `console=False`, sehingga tidak membuka CMD untuk setiap worker. Aset dan modul bawaan masuk ke bundle; data pengguna berada di luar bundle.
 
-Tutup launcher dan worker sebelum build agar Windows mengizinkan file utama ditimpa. Gunakan lokasi output default untuk update rutin. File `pre-autofish` dan folder `fishing-integration` di atas adalah peninggalan migrasi sebelumnya; update rutin tidak perlu membuat salinan tersebut.
+Tutup launcher dan worker sebelum build agar Windows mengizinkan file utama ditimpa. `build.bat` tidak menerima argumen lokasi output. Setiap build memperbarui file utama yang sama; versi kode disimpan melalui Git.
 
 Untuk verifikasi UI desktop tambahan:
 
 ```powershell
 .venv\Scripts\python.exe -m playwright install chromium
-.venv\Scripts\python.exe tools\verify_desktop.py --exe --executable dist\gta-script-hub.exe
+.venv\Scripts\python.exe tools\verify_desktop.py --exe
 ```
 
 Tool tersebut membuka jendela aplikasi sementara dengan port debugging lokal yang dipilih otomatis, menguji dua worker, lalu menutupnya. Mode biasa tidak mengaktifkan port debugging. Build saat ini belum ditandatangani dengan sertifikat code-signing.
 
 ## Riwayat update dengan Git
 
-Git menyimpan versi kode, aset bawaan, dokumentasi, dan pengujian. Folder `dist/`, `build/`, environment Python, cache, serta hasil pengujian lokal diabaikan. Simpan perubahan yang sudah diperiksa sebagai commit:
+Git menyimpan versi kode, aset bawaan, dokumentasi, dan pengujian. File `.exe`, folder `artifacts/`, environment Python, serta cache diabaikan. Simpan perubahan yang sudah diperiksa sebagai commit:
 
 ```powershell
 git status
@@ -129,7 +135,7 @@ git commit -m "fix(autofish): perbaiki deteksi mini-game"
 
 Sesuaikan pesan commit dengan perubahan yang dibuat. Lihat riwayat memakai `git log --oneline`. Git menyimpan riwayat ketika commit dibuat; penyimpanan file saja belum mencatat versi baru.
 
-Saat mengembangkan aplikasi, jalankan `.venv\Scripts\python.exe app.py` dan buka ulang setelah mengubah kode. Jalankan `build.bat` saat ingin memperbarui `.exe` untuk dipakai atau dibagikan. Perubahan launcher, tampilan, engine bawaan, atau dependency bundle tetap memerlukan build ulang; hasilnya mengganti `dist/gta-script-hub.exe`.
+Saat mengembangkan aplikasi, jalankan `.venv\Scripts\python.exe app.py` dan buka ulang setelah mengubah kode. Jalankan `build.bat` saat ingin memperbarui `.exe` untuk dipakai atau dibagikan. Perubahan launcher, tampilan, engine bawaan, atau dependency bundle tetap memerlukan build ulang; hasilnya mengganti `gta-script-hub.exe` pada root.
 
 Script yang diimpor melalui Add Script berada di `%APPDATA%\gta-script-hub\scripts`, di luar repository. Simpan sumber script tersebut di repository bila ingin riwayatnya tercatat juga. Add Script menyalin file; perubahan pada sumber di repository tidak otomatis memperbarui salinan yang sudah diimpor.
 
@@ -177,7 +183,8 @@ Detail argumen, konfigurasi, batas dependency, dan manifest tersedia di [SCRIPT_
 .venv\Scripts\python.exe -m pytest -q --cov --cov-fail-under=80
 node --check web\app.js
 .venv\Scripts\python.exe tools\verify_build.py
-.venv\Scripts\python.exe tools\verify_migration.py
 ```
+
+Coverage disimpan di `artifacts/coverage/`. `verify_build.py` memerlukan executable yang sudah dibuat melalui `build.bat`. Verifikasi migrasi historis memakai `tools/verify_migration.py`; tool ini memerlukan proyek sumber asli `macro-sanandreas` dan snapshot lokal `artifacts/migration/source-before.json`, yang tidak disertakan dalam Git.
 
 Hasil aktual, cakupan interaksi, screenshot, dan batas pengujian tercatat di [VERIFICATION.md](docs/VERIFICATION.md).

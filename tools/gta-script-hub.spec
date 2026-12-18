@@ -1,6 +1,6 @@
 from pathlib import Path
 
-root = Path(SPECPATH)
+root = Path(SPECPATH).parent
 a = Analysis(
     [str(root / 'app.py')],
     pathex=[str(root)],

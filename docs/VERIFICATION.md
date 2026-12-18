@@ -1,8 +1,30 @@
 # Hasil verifikasi
 
+## Penataan folder, 18 Desember 2026
+
+Executable aplikasi sekarang hanya `gta-script-hub.exe` pada root. Spec pindah ke `tools/`; file perantara build, cache tool, coverage, dan data uji manual berada di `artifacts/`. Dua executable lama dan folder `dist/` dihapus setelah build root lolos smoke test. Cache lama pada folder source dibersihkan; Python dapat membuatnya lagi saat dijalankan.
+
+| Pemeriksaan | Hasil aktual |
+| --- | --- |
+| `cmd /c build.bat` | Build root berhasil; worker custom dan selftest Auto Fishing exit 0; resource bundle tersedia |
+| `pytest -q --cov --cov-fail-under=80 --cov-report=json:artifacts/coverage/coverage.json` melalui `.venv` | 73 passed, coverage 82,26% |
+| `tools/verify_desktop.py --exe` melalui `.venv` | Windows WebView2; 2 worker, streaming, Restart, Stop All, selftest dari UI berhasil; browser_errors kosong |
+| `node --check web/app.js` | Exit 0 |
+| `pip check` melalui `.venv` | No broken requirements found |
+| `git diff --check` | Tidak ada masalah whitespace |
+| Git ignore dan pemindaian pola secret | Executable, artifacts, virtualenv, dan `.env.local` diabaikan; tidak ada kecocokan pola private key/token pada file tracked yang dipindai |
+
+UI E2E memeriksa path executable baru di Settings. Enam halaman diperiksa pada 1380×960, 1024×768, dan 390×844 tanpa overflow horizontal; Escape dan pengembalian fokus tetap lulus. Bukti baru: `artifacts/build-smoke.json`, `artifacts/coverage/coverage.json`, `artifacts/desktop/exe-report.json`, `artifacts/ui/workflows.json`, dan `artifacts/ui/responsive.json`. Laporan coverage lama dipindah ke `artifacts/coverage/baseline.json`.
+
+Pemeriksaan secret berbasis pola dan `pip check` bukan audit seluruh kerentanan dependency. Penataan ini tidak mengubah endpoint, autentikasi, validasi input, atau perilaku engine. Tidak ada push GitHub dalam pekerjaan ini.
+
+## Baseline integrasi sebelumnya
+
 Versi integrasi Auto Fishing: lihat [MIGRATION_AUTOFISH.md](MIGRATION_AUTOFISH.md). Suite terbaru mencakup 73 tes dan coverage 82,26% untuk launcher + autofish. Build final hanya membundel Auto Fishing; `verify_build` pada salinan integrasi dan `verify_desktop --exe` pada `dist\gta-script-hub.exe` lulus. Uraian di bawah menyimpan baseline launcher sebelum migrasi; angka baseline tidak mewakili cakupan terbaru.
 
 Lingkungan pengujian: Windows 11 x64, Python 3.13.18, PyWebView 6.1, PyInstaller 6.20.0, Chromium Playwright dan Microsoft Edge WebView2.
+
+Path `dist` dan perintah PyInstaller pada baseline di bawah merekam struktur lama. Struktur saat ini memakai `build.bat`, spec di `tools/gta-script-hub.spec`, output `gta-script-hub.exe` pada root, serta file perantara di `artifacts/build/`. Tool verifikasi secara default memakai executable pada root.
 
 ## Perintah dan hasil
 

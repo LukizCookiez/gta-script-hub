@@ -1,9 +1,20 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+cache_dir = "artifacts/cache/pytest"
+
+[tool.ruff]
+cache-dir = "artifacts/cache/ruff"
 
 [tool.coverage.run]
+data_file = "artifacts/coverage/.coverage"
 source = ["launcher", "app", "autofish"]
 omit = ["launcher/smoke.py"]
 
 [tool.coverage.report]
 show_missing = true
+
+[tool.coverage.html]
+directory = "artifacts/coverage/html"
+
+[tool.coverage.xml]
+output = "artifacts/coverage/coverage.xml"

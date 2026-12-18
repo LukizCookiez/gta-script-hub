@@ -67,7 +67,7 @@ Resource immutable berasal dari `Path(__file__).resolve()` dan `_MEIPASS` pada b
 
 ## Menguji dan memakai build
 
-Build integrasi ditulis ke `dist/fishing-integration/gta-script-hub.exe` agar executable yang sedang dipakai tidak terkunci. Setelah proses lama ditutup, build dipromosikan ke `dist/gta-script-hub.exe`; hash kedua file sama. `verify_build` dijalankan pada salinan integrasi dan `verify_desktop --exe` pada path final. Build demo lama disimpan sebagai `dist/gta-script-hub.pre-autofish.exe`. Build berikutnya dapat memakai `build.bat`, atau `build.bat dist\fishing-integration` bila executable sedang dipakai.
+Saat migrasi, build integrasi ditulis ke `dist/fishing-integration/gta-script-hub.exe` karena executable utama masih dipakai. Setelah proses lama ditutup, build dipromosikan ke `dist/gta-script-hub.exe` dengan hash identik dan diverifikasi. Lokasi tersebut adalah riwayat migrasi. Setelah penataan folder, executable aktif berada di `gta-script-hub.exe` pada root; salinan integrasi dan backup demo lama dihapus. Build berikutnya memakai `build.bat` setelah launcher ditutup.
 
 1. Buka launcher versi integrasi, buat/pilih profil.
 2. Periksa Config Editor. Pengaturan sumber menjadi default; preset akun lama tetap memakai delay yang sudah disimpan.
@@ -79,7 +79,7 @@ Dependency OpenCV, NumPy, Pillow, dan MSS ikut build. Tkinter, imageio-ffmpeg, b
 
 ## Bukti verifikasi
 
-Perintah yang dijalankan:
+Perintah verifikasi (path executable disesuaikan dengan struktur saat ini):
 
 ```powershell
 # Baseline sumber, -B mencegah penulisan __pycache__:
@@ -88,8 +88,8 @@ D:\opencode\gta-script-hub\.venv\Scripts\python.exe -B tests\mock_test.py
 .venv\Scripts\python.exe -m pytest -q --cov --cov-fail-under=80 --cov-report=json:artifacts\coverage.json
 .venv\Scripts\python.exe tools\verify_migration.py
 .venv\Scripts\python.exe tools\diagnose_process_cleanup.py
-.venv\Scripts\python.exe tools\verify_build.py --executable dist\gta-script-hub.exe
-.venv\Scripts\python.exe tools\verify_desktop.py --exe --executable dist\gta-script-hub.exe
+.venv\Scripts\python.exe tools\verify_build.py
+.venv\Scripts\python.exe tools\verify_desktop.py --exe
 ```
 
 Baseline sumber: lima skenario lulus. Suite gabungan setelah adaptasi: 73 tes lulus, coverage Python 82,26% termasuk paket autofish. Hash 35 file sumber tidak berubah; delapan aset dan config migrasi identik; AST seluruh kelas/fungsi bot tetap sama. Snapshot bukti berada di `artifacts/migration`, `artifacts/ui/fishing-config.png`, `artifacts/build-smoke.json`, dan `artifacts/desktop`.

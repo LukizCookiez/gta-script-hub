@@ -11,7 +11,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
 parser.add_argument(
-    "--executable", type=Path, default=root / "dist" / "gta-script-hub.exe"
+    "--executable", type=Path, default=root / "gta-script-hub.exe"
 )
 args = parser.parse_args()
 exe = args.executable.resolve()

@@ -14,6 +14,8 @@ Aset immutable disertakan pada build; salinan editable tidak ditimpa saat startu
 
 Build awal gagal dengan `PermissionError: [WinError 5]` pada `dist/gta-script-hub.exe`. Pemeriksaan proses menemukan executable itu masih dibuka. Output berikutnya dialihkan ke `dist/fishing-integration`; proses pengguna dibiarkan berjalan dan pengujian memakai folder data sementara. Setelah launcher lama ditutup, build integrasi dipromosikan ke `dist/gta-script-hub.exe`, hash-nya dibandingkan dengan salinan integrasi, dan `verify_build` diulang pada path final. Build demo lama tetap tersedia sebagai `dist/gta-script-hub.pre-autofish.exe`.
 
+Catatan lokasi di atas merekam kondisi saat migrasi. Penataan folder berikutnya menyisakan satu `gta-script-hub.exe` pada root, menghapus salinan lama, dan memindahkan file perantara build ke `artifacts/build/`.
+
 Tes descendant cleanup gagal sesekali meskipun penghitung active-process Job Object sudah nol. Probe 12 percobaan menggunakan `WaitForSingleObject` menemukan dua kondisi Stopped ketika handle belum signaled. Supervisor diperbaiki untuk membuka handle anggota job sebelum terminasi dan menunggu handle tersebut, lalu mengecek akuntansi job. Probe berikutnya 12/12 signaled saat Stopped, dan regresi suite lulus. Bukti lokal: `artifacts/migration/cleanup-diagnostic.json`.
 
 Tes aset pada folder `Pemain ümpan` membuktikan `cv2.imread` gagal membaca path tersebut di Windows. Pembacaan file Python + `cv2.imdecode` memperbaikinya, tanpa mengubah data template maupun algoritma matching. Tes kemudian menemukan template pada koordinat sisipan yang tepat dengan skor lebih dari 0,99.
