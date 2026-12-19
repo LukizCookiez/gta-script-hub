@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Tulis langkah dan pesan error yang sudah disamarkan. Jangan unggah log mentah, folder data, config pribadi, kredensial, token, cookie, atau screenshot akun. Repository privat juga bukan tempat menyimpan secret.
+        Tulis langkah dan pesan error yang sudah disamarkan. Jangan unggah log mentah, folder data, config pribadi, kredensial, token, cookie, atau screenshot akun. Repository publik juga bukan tempat menyimpan secret.
         Lihat docs/CLIENT_TESTING.md untuk pemeriksaan laptop dan penyamaran log.
   - type: input
     id: version
     attributes:
       label: Versi aplikasi dan installer
-      description: Contoh 1.0.0; sebutkan sumber unduhan tanpa URL bertoken.
+      description: Contoh 1.1.0; sebutkan sumber unduhan tanpa URL bertoken.
     validations:
       required: true
   - type: input
@@ -53,7 +53,7 @@ body:
     id: environment
     attributes:
       label: Kondisi saat kejadian
-      description: Online/offline, WebView2 ada/belum/tidak tahu, install baru/upgrade, dan GTA di depan/tidak berjalan. Untuk update, sebutkan versi asal/tujuan dan apakah akses privat tersedia; jangan sertakan kredensial.
+      description: Online/offline, WebView2 ada/belum/tidak tahu, install baru/upgrade, dan GTA di depan/tidak berjalan. Untuk update, sebutkan versi asal/tujuan dan status koneksi GitHub; jangan sertakan kredensial.
     validations:
       required: true
   - type: input

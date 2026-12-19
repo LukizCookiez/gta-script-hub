@@ -16,8 +16,11 @@ AppId={{B61FE2A7-5E41-4662-A260-A29B1AF565BA}
 AppName=GTA Script Hub
 AppVersion={#AppVersion}
 AppPublisher=LukizCookiez
+AppPublisherURL=https://github.com/LukizCookiez
+AppSupportURL=https://github.com/LukizCookiez/gta-script-hub
 VersionInfoVersion={#AppVersion}
 VersionInfoCompany=LukizCookiez
+VersionInfoCopyright=Copyright (c) 2026 LukizCookiez
 VersionInfoDescription=GTA Script Hub Setup
 DefaultDirName={localappdata}\Programs\GTA Script Hub
 DefaultGroupName=GTA Script Hub
@@ -37,6 +40,7 @@ OutputBaseFilename=GTA-Script-Hub-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\command-hub.ico
 SetupLogging=yes
 
 [Tasks]

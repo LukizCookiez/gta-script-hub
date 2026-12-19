@@ -3,12 +3,14 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import json
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_PATTERN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def installer_name(version: str) -> str:
@@ -65,10 +67,13 @@ def _manifest_path(asset_dir: Path) -> Path:
     return manifest
 
 
-def _checksum_line(asset: Path) -> str:
+def _sha256(asset: Path) -> str:
     with asset.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return f"{digest}  {asset.name}\n"
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _checksum_line(asset: Path) -> str:
+    return f"{_sha256(asset)}  {asset.name}\n"
 
 
 def write_manifest(asset_dir: Path, version: str) -> Path:
@@ -86,6 +91,63 @@ def verify_manifest(asset_dir: Path, version: str) -> Path:
     if manifest.read_text(encoding="ascii") != _checksum_line(asset):
         raise ValueError("SHA256SUMS does not match the installer filename and SHA-256.")
     return asset
+
+
+def verify_build_info(asset_dir: Path, version: str) -> Path:
+    asset = _asset_path(asset_dir, version)
+    path = asset_dir / "build-info.json"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"build-info.json must be a regular file, without a symlink: {path}")
+    if not path.is_file():
+        raise ValueError(f"build-info.json is missing: {path}")
+    try:
+        info = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"build-info.json is not valid UTF-8 JSON: {path}") from exc
+    if not isinstance(info, dict):
+        raise ValueError("build-info.json must contain a JSON object.")
+    if info.get("app_version") != version:
+        raise ValueError(
+            f"build-info.json app_version {info.get('app_version')!r} does not match {version}."
+        )
+    if info.get("installer_sha256") != _sha256(asset):
+        raise ValueError("build-info.json installer_sha256 does not match the installer.")
+    for field in ("app_executable_sha256", "webview2_bootstrapper_sha256"):
+        value = info.get(field)
+        if not isinstance(value, str) or not SHA256_PATTERN.fullmatch(value):
+            raise ValueError(
+                f"build-info.json {field} must be a lowercase SHA-256 hex digest."
+            )
+    if info.get("app_smoke_verified") is not True or info.get("app_smoke_version") != version:
+        raise ValueError(
+            "build-info.json must record a successful frozen smoke test for APP_VERSION."
+        )
+    if not isinstance(info.get("app_build_performed"), bool):
+        raise ValueError("build-info.json app_build_performed must be a boolean.")
+    status = info.get("app_signature_status")
+    app_signature = info.get("app_signature")
+    installer_signature = info.get("installer_signature")
+    if status == "Signed":
+        if app_signature != "Valid" or installer_signature != "Valid":
+            raise ValueError(
+                "build-info.json claims signed artifacts without Valid Authenticode "
+                "status for both executable and installer."
+            )
+    elif status == "Unsigned":
+        if app_signature not in {"NotSigned", "Valid"} or installer_signature != "NotSigned":
+            raise ValueError("build-info.json unsigned build has inconsistent Authenticode status.")
+    else:
+        raise ValueError(
+            f"build-info.json has an unrecognized app_signature_status: {status!r}."
+        )
+    if info.get("webview2_publisher") != "Microsoft Corporation":
+        raise ValueError(
+            "build-info.json webview2_publisher must be Microsoft Corporation."
+        )
+    compiler_version = info.get("compiler_version")
+    if not isinstance(compiler_version, str) or not compiler_version.strip():
+        raise ValueError("build-info.json compiler_version must be a nonempty string.")
+    return path
 
 
 def release_notes(changelog: Path, version: str) -> str:
@@ -116,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "generate":
             print(write_manifest(args.asset_dir, version))
         elif args.command == "verify":
-            print(verify_manifest(args.asset_dir, version))
+            asset = verify_manifest(args.asset_dir, version)
+            verify_build_info(args.asset_dir, version)
+            print(asset)
         else:
             notes = release_notes(args.changelog, version)
             if args.output:

@@ -1,12 +1,12 @@
 # Uji installer di laptop
 
-Panduan penerimaan rilis Windows v1.0.0. Semua kotak di bawah adalah pekerjaan uji, bukan hasil yang sudah lulus. Catat hasil aktual untuk setiap laptop; pengujian di komputer developer tidak menggantikan pengujian ini.
+Panduan penerimaan rilis Windows v1.1.0. Semua kotak di bawah adalah pekerjaan uji, bukan hasil yang sudah lulus. Catat hasil aktual untuk setiap laptop; pengujian di komputer developer tidak menggantikan pengujian ini.
 
 ## Persiapan
 
-- Gunakan akun Windows biasa. Login ke akun GitHub yang sama yang memiliki akses `LukizCookiez/gta-script-hub`, lalu unduh `GTA-Script-Hub-Setup-1.0.0.exe` dan `SHA256SUMS` dari Releases privat. Python, Git, dan environment development tidak diperlukan pada laptop penguji.
+- Gunakan akun Windows biasa. Unduh `GTA-Script-Hub-Setup-1.1.0.exe`, `SHA256SUMS`, dan `build-info.json` dari Releases publik tanpa perlu login GitHub. Di PowerShell, bandingkan `Get-FileHash .\GTA-Script-Hub-Setup-1.1.0.exe -Algorithm SHA256` dengan `SHA256SUMS`, dan periksa `build-info.json` mencatat versi `1.1.0` serta status signature yang sesuai. Python, Git, dan environment development tidak diperlukan pada laptop penguji.
 - Catat versi/build Windows, arsitektur x64, RAM, resolusi, skala layar, versi aplikasi, dan SHA-256 installer. Hindari serial perangkat, nama akun asli, serta alamat IP.
-- Bandingkan hasil `Get-FileHash .\GTA-Script-Hub-Setup-1.0.0.exe -Algorithm SHA256` di PowerShell dengan `SHA256SUMS` dari rilis yang sama. Hash membuktikan kesamaan file; pastikan sumber unduhannya juga tepercaya.
+- Hash membuktikan kesamaan file; pastikan sumber unduhannya juga tepercaya.
 - Tutup GTA dan semua worker untuk uji awal. Jika sudah pernah memakai aplikasi, tutup aplikasinya dan backup `%APPDATA%\gta-script-hub` ke lokasi pribadi sebelum menguji upgrade.
 
 ## Matriks minimum
@@ -26,7 +26,7 @@ Tambahkan pemeriksaan tampilan pada resolusi laptop dan skala 100%, 125%, atau 1
 ## Instalasi pertama
 
 1. Jalankan installer sebagai pengguna biasa. Lokasi default adalah `%LOCALAPPDATA%\Programs\GTA Script Hub`; instalasi aplikasi berlaku untuk akun tersebut.
-2. Build awal belum ditandatangani. SmartScreen mungkin menampilkan peringatan aplikasi yang belum dikenal atau penerbit tidak dikenal. Pastikan nama file, sumber, dan hash benar sebelum melanjutkan melalui opsi yang disediakan Windows. Jika kebijakan perangkat memblokirnya, berhenti dan minta bantuan pengelola perangkat. Jangan mematikan antivirus atau perlindungan Windows.
+2. Build rilis 1.1.0 belum ditandatangani. SmartScreen mungkin menampilkan peringatan aplikasi yang belum dikenal atau penerbit tidak dikenal. Pastikan nama file, sumber, dan hash benar sebelum melanjutkan melalui opsi yang disediakan Windows. Jika kebijakan perangkat memblokirnya, berhenti dan minta bantuan pengelola perangkat. Jangan mematikan antivirus atau perlindungan Windows.
 3. Jika WebView2 belum ada, installer meminta izin menjalankan bootstrapper resmi Microsoft. Bootstrapper mengunduh runtime sehingga memerlukan internet. Tolak sekali dan pastikan ada petunjuk yang jelas; ulangi lalu setujui saat online.
 4. Pada kondisi offline tanpa WebView2, catat pesan kegagalan dan pastikan tidak ada klaim instalasi berhasil yang menyesatkan. Sambungkan internet, atau pasang Evergreen Standalone Installer x64 resmi Microsoft yang sudah diperoleh sebelumnya, lalu ulangi setup. Unduhan runtime resmi: <https://developer.microsoft.com/microsoft-edge/webview2/>.
 5. Periksa shortcut Start Menu. Shortcut Desktop hanya diharapkan jika opsi pembuatannya dipilih. Buka dari shortcut dan periksa aplikasi tercatat di Settings Windows untuk uninstall.
@@ -47,9 +47,9 @@ Lakukan hanya pada lingkungan game yang mengizinkan penggunaan skrip. Pilih mode
 
 ## Pembaruan online dan offline
 
-Repository dan seluruh rilis tetap privat. Hubungkan laptop sekali dari aplikasi desktop: buat fine-grained PAT di Settings GitHub, Developer settings, Personal access tokens, Fine-grained tokens. Pilih resource owner `LukizCookiez`, **Only select repositories** untuk `gta-script-hub`, dan **Contents: Read-only** (Metadata read-only dapat ditambahkan otomatis). Di Settings aplikasi, bagian **Pembaruan aplikasi**, masukkan token ke kolom password **GitHub PAT** dan pilih **Hubungkan GitHub**. Jangan mengirim token di chat, issue, screenshot, atau log. Token disimpan dengan DPAPI untuk pengguna Windows yang sedang masuk; login GitHub di browser saja tidak memberi akses pada updater. Token yang kedaluwarsa/dicabut perlu diganti melalui pengaturan yang sama.
+Repository dan aset rilis kini publik, sehingga installer manual dapat diunduh tanpa login GitHub. Updater dalam aplikasi tetap memerlukan koneksi PAT: hubungkan laptop sekali dari aplikasi desktop. Buat fine-grained PAT di Settings GitHub, Developer settings, Personal access tokens, Fine-grained tokens. Pilih resource owner `LukizCookiez`, **Only select repositories** untuk `gta-script-hub`, dan **Contents: Read-only** (Metadata read-only dapat ditambahkan otomatis). Di Settings aplikasi, bagian **Pembaruan aplikasi**, masukkan token ke kolom password **GitHub PAT** dan pilih **Hubungkan GitHub**. Jangan mengirim token di chat, issue, screenshot, atau log. Token disimpan dengan DPAPI untuk pengguna Windows yang sedang masuk; login GitHub di browser saja tidak mengautentikasi updater. Token yang kedaluwarsa/dicabut perlu diganti melalui pengaturan yang sama.
 
-Gunakan rilis uji yang disediakan pengelola. Untuk v1.0.0 tanpa rilis lebih baru, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
+Gunakan rilis yang tersedia di halaman Releases publik. Untuk v1.1.0 tanpa rilis lebih baru, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
 
 - [ ] Hubungkan GitHub, tutup aplikasi, lalu buka ulang pada pengguna Windows yang sama. Status terhubung tetap tersedia tanpa mengetik token lagi. Pastikan token tidak terlihat di UI atau log; jangan membagikan berkas kredensial untuk membuktikannya.
 - [ ] Periksa update secara manual melalui **Periksa update**. Periksa juga pemicu saat startup dan interval enam jam selama aplikasi berjalan. Bila interval belum diamati, tandai **Belum diuji**; jangan mengubah jam Windows untuk mempercepatnya.

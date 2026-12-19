@@ -81,6 +81,18 @@ $appExecutable = Join-Path $projectRoot 'gta-script-hub.exe'
 if ((Get-FileHash -LiteralPath $appExecutable -Algorithm SHA256).Hash.ToLowerInvariant() -ne $buildInfo.app_executable_sha256) {
     throw 'Root application executable has changed since packaging.'
 }
+$appSignature = [string](Get-AuthenticodeSignature -LiteralPath $appExecutable).Status
+$installerSignature = [string](Get-AuthenticodeSignature -LiteralPath $InstallerPath).Status
+if ($buildInfo.app_signature -ne $appSignature -or $buildInfo.installer_signature -ne $installerSignature) {
+    throw 'Recorded Authenticode signature status does not match the build artifacts.'
+}
+if ($buildInfo.app_signature_status -eq 'Signed') {
+    if ($appSignature -ne 'Valid' -or $installerSignature -ne 'Valid') {
+        throw 'build-info.json claims signed artifacts but Authenticode status is not Valid for both executable and installer.'
+    }
+} elseif ($buildInfo.app_signature_status -ne 'Unsigned') {
+    throw "Unrecognized app_signature_status in build-info.json: $($buildInfo.app_signature_status)"
+}
 $stream = [System.IO.File]::OpenRead($appExecutable)
 $reader = New-Object System.IO.BinaryReader($stream)
 try {

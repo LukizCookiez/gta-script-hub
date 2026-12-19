@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.0: Command Hub dan rilis publik
+
+- Identitas Command Hub baru: logo dan ikon aplikasi untuk UI, executable, dan installer, serta sapaan sidebar `COMMAND HUB / SAMP`.
+- Sakelar Auto-restart per skrip di Dashboard yang disimpan per profil (`script_auto_restart`) dan divalidasi di backend/frontend. Nilai default tetap diatur di Config Editor; perubahan berlaku pada Run/Restart berikutnya, sedangkan Stop manual dan selesai normal tidak memicu retry.
+- Metadata PE dan installer dilengkapi (CompanyName, ProductName, versi, copyright, original filename). `tools/version_info.txt` dibangkitkan dari `APP_VERSION` dan diperiksa `tools/verify_build.py`.
+- Hook code-signing opsional melalui `signtool.exe` di `build.bat`, `tools/build_installer.ps1`, dan workflow rilis (secret `SIGN_CERT_PFX_B64`, `SIGN_CERT_PFX_PASSWORD`). Tanpa sertifikat, artefak tetap dibangun unsigned dan workflow memberi peringatan SmartScreen.
+- `build-info.json` dan `SHA256SUMS` diterbitkan bersama installer dan divalidasi terhadap artefak; `pip-audit` ditambahkan ke CI.
+- Repository kini publik. Installer dan aset rilis dapat diunduh tanpa login GitHub. Updater dalam aplikasi tetap memakai fine-grained GitHub PAT dengan izin **Contents: Read-only** yang dihubungkan sekali di Settings dan disimpan dengan Windows DPAPI.
+- Build belum ditandatangani sertifikat code-signing. Pengujian di laptop pengguna, upgrade lintas versi, dan jalur signing dengan sertifikat nyata belum diuji.
+
 ## v1.0.0: Rilis awal
 
 Installer Windows pertama untuk uji di laptop dan komputer client. Hasil pengujian laptop dicatat terpisah.

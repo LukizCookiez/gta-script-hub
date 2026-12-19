@@ -37,5 +37,7 @@ jobs:
         run: .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
       - name: Install Chromium for UI tests
         run: .\.venv\Scripts\python.exe -m playwright install chromium
+      - name: Audit pinned runtime dependencies
+        run: .\.venv\Scripts\python.exe -m pip_audit -r requirements.txt --strict --progress-spinner off
       - name: Run complete test suite
         run: .\.venv\Scripts\python.exe -m pytest -q

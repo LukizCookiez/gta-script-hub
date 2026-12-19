@@ -21,6 +21,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "chat_enter_delay_ms": 480,
     "target_process": "gta_sa.exe",
     "auto_restart": False,
+    "script_auto_restart": {},
     "retry_limit": 3,
     "restart_delay_ms": 1200,
     "favorite_scripts": [],
@@ -47,6 +48,18 @@ def validate_config(value: Any) -> dict[str, Any]:
             raise ValueError(f"{key} harus bilangan bulat {minimum} sampai {maximum}.")
     if type(result["auto_restart"]) is not bool:
         raise ValueError("auto_restart harus boolean.")
+    overrides = result["script_auto_restart"]
+    if (
+        not isinstance(overrides, dict)
+        or len(overrides) > 100
+        or any(
+            not isinstance(script_id, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,59}", script_id)
+            or type(enabled) is not bool
+            for script_id, enabled in overrides.items()
+        )
+    ):
+        raise ValueError("script_auto_restart harus berupa objek ID skrip dan boolean, maksimal 100 skrip.")
     if not isinstance(result["inventory_command"], str) or not re.fullmatch(
         r"/?[a-zA-Z0-9_ ]{1,32}", result["inventory_command"]
     ):

@@ -29,7 +29,9 @@ def test_script_restart_setting_is_persisted_and_profile_scoped(controller):
     assert result["data"]["script_auto_restart"] == {"auto-fishing": True}
     assert result["data"]["autofish"] == first["config"]["autofish"]
     assert controller.invoke("bootstrap")["data"]["config"] == result["data"]
-    second = controller.invoke("add_profile", {"username": "Second Operator"})
+    second = controller.invoke(
+        "add_profile", {"username": "Second Operator", "server": "Local test"}
+    )
     assert second["ok"], second
     assert second["data"]["config"]["script_auto_restart"] == {}
     switched = controller.invoke(

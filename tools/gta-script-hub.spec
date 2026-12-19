@@ -14,4 +14,6 @@ a = Analysis(
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='gta-script-hub', debug=False,
           bootloader_ignore_signals=False, strip=False, upx=False, console=False,
-          disable_windowed_traceback=False, runtime_tmpdir=None)
+          disable_windowed_traceback=False, runtime_tmpdir=None,
+          icon=str(root / 'assets' / 'command-hub.ico'),
+          version=str(root / 'tools' / 'version_info.txt'))

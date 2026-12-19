@@ -215,7 +215,19 @@ function toolbar() {
 function card(script) {
   const favorite = state.data.config.favorite_scripts.includes(script.id);
   const active = activeStates.has(statusOf(script.id));
-  return `<article class="script-card" data-card="${esc(script.id)}" data-state="${statusOf(script.id)}"><div class="card-top"><div class="script-icon">${icon(script.icon)}</div>${badge(script.id)}</div><div class="card-title-row"><h2>${esc(script.name)}</h2><button class="favorite" data-favorite="${esc(script.id)}" title="${favorite ? "Hapus dari" : "Tambah ke"} favorit" aria-label="Favorit ${esc(script.name)}" aria-pressed="${favorite}">${icon("star")}</button></div><p>${esc(script.description)}</p><div class="card-meta"><span>${esc(script.category)}</span><span>·</span>${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}<code>${esc(script.path)}</code></div><div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="Restart ${esc(script.name)}" title="Restart ${esc(script.name)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button></div></article>`;
+  const config = state.data.config;
+  const restart = config.script_auto_restart?.[script.id] ?? config.auto_restart;
+  return `<article class="script-card" data-card="${esc(script.id)}" data-state="${statusOf(script.id)}">
+    <div class="card-top"><div class="script-icon">${icon(script.icon)}</div>${badge(script.id)}</div>
+    <div class="card-title-row"><h2>${esc(script.name)}</h2><button class="favorite" data-favorite="${esc(script.id)}" title="${favorite ? "Hapus dari" : "Tambah ke"} favorit" aria-label="Favorit ${esc(script.name)}" aria-pressed="${favorite}">${icon("star")}</button></div>
+    <p>${esc(script.description)}</p>
+    <div class="card-meta"><span>${esc(script.category)}</span><span>·</span>${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}<code>${esc(script.path)}</code></div>
+    <div class="card-recovery">
+      <label class="restart-setting"><span>Auto-restart</span><span class="restart-value">${restart ? "Aktif" : "Nonaktif"}</span><input type="checkbox" role="switch" data-auto-restart="${esc(script.id)}" aria-label="Auto-restart ${esc(script.name)}" aria-describedby="restart-help-${esc(script.id)}" ${restart ? "checked" : ""} ${currentProfile() ? "" : "disabled"}><span class="switch-track" aria-hidden="true"></span></label>
+      <small id="restart-help-${esc(script.id)}">${currentProfile() ? `Saat crash · maks. ${config.retry_limit} retry · jeda ${config.restart_delay_ms / 1000} dtk.<br>Disimpan per profil. Berlaku pada Run/Restart berikutnya.` : "Pilih profil untuk mengatur auto-restart."}</small>
+    </div>
+    <div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="Restart ${esc(script.name)}" title="Restart ${esc(script.name)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button></div>
+  </article>`;
 }
 
 function renderDashboard() {
@@ -255,7 +267,20 @@ const numberFields = [
 ];
 function renderConfig() {
   const config = state.configDraft || state.data.config;
-  return `${heading("Config Editor", "Preset disimpan terpisah untuk setiap profil. Dibaca ulang saat Run.")}${!currentProfile() ? `<div class="notice"><span>Masuk ke profil lokal untuk menyimpan config.</span><button data-auth>Pilih profil</button></div>` : ""}<form id="config-form"><div class="two-column"><section class="panel"><div class="panel-header"><div><h2>Pengaturan skrip</h2><p>Timing, proses target, dan pemulihan otomatis.</p></div>${icon("sliders")}</div><div class="field"><label for="inventory-command">Inventory command</label><input id="inventory-command" name="inventory_command" value="${esc(config.inventory_command)}" required maxlength="32"><span class="field-help">Perintah inventory, misalnya i atau /i.</span></div><div class="field"><label for="target-process">Target process</label><input id="target-process" name="target_process" value="${esc(config.target_process)}" required maxlength="80"></div><div class="field-grid">${numberFields.map(([name, label, min, max]) => `<div class="field"><label for="cfg-${name}">${label}${name !== "retry_limit" ? " (ms)" : ""}</label><input id="cfg-${name}" name="${name}" type="number" min="${min}" max="${max}" step="1" required value="${config[name]}"></div>`).join("")}</div><label class="checkbox-field"><input name="auto_restart" type="checkbox" ${config.auto_restart ? "checked" : ""}>Auto-restart saat worker crash</label><p class="field-help">Hanya exit code non-zero yang memicu retry, maksimal sesuai batas di atas.</p></section><section class="panel"><div class="panel-header"><div><h2>Live JSON</h2><p>Bisa diedit langsung atau melalui form.</p></div><span class="demo-tag" id="json-status">VALID</span></div><label class="json-label" for="json-editor">config.json <span>UTF-8</span></label><textarea id="json-editor" class="json-editor" spellcheck="false" aria-describedby="config-error">${esc(JSON.stringify(config, null, 2))}</textarea><p id="config-error" class="form-error" role="alert"></p><div class="form-actions"><span class="unsaved" id="config-unsaved">${state.dirty ? "Perubahan belum disimpan" : ""}</span><button type="button" id="reset-config">Reset</button><button type="submit" class="primary" ${!currentProfile() ? "disabled" : ""}>${icon("check")} Save Config</button></div></section></div></form>`;
+  return `${heading("Config Editor", "Preset disimpan terpisah untuk setiap profil. Dibaca ulang saat Run.")}
+    ${!currentProfile() ? `<div class="notice"><span>Masuk ke profil lokal untuk menyimpan config.</span><button data-auth>Pilih profil</button></div>` : ""}
+    <form id="config-form"><div class="two-column"><section class="panel">
+      <div class="panel-header"><div><h2>Pengaturan skrip</h2><p>Timing, proses target, dan pemulihan otomatis.</p></div>${icon("sliders")}</div>
+      <div class="field"><label for="inventory-command">Inventory command</label><input id="inventory-command" name="inventory_command" value="${esc(config.inventory_command)}" required maxlength="32"><span class="field-help">Perintah inventory, misalnya i atau /i.</span></div>
+      <div class="field"><label for="target-process">Target process</label><input id="target-process" name="target_process" value="${esc(config.target_process)}" required maxlength="80"></div>
+      <div class="field-grid">${numberFields.map(([name, label, min, max]) => `<div class="field"><label for="cfg-${name}">${label}${name !== "retry_limit" ? " (ms)" : ""}</label><input id="cfg-${name}" name="${name}" type="number" min="${min}" max="${max}" step="1" required value="${config[name]}"></div>`).join("")}</div>
+      <label class="checkbox-field"><input name="auto_restart" type="checkbox" ${config.auto_restart ? "checked" : ""}>Default auto-restart untuk skrip tanpa pengaturan sendiri</label>
+      <p class="field-help">Atur tiap skrip lewat sakelar di Dashboard. Batas retry dan jeda di atas dipakai bersama. Stop manual dan selesai normal tidak memicu retry. Berlaku pada Run/Restart berikutnya.</p>
+    </section><section class="panel">
+      <div class="panel-header"><div><h2>Live JSON</h2><p>Bisa diedit langsung atau melalui form.</p></div><span class="demo-tag" id="json-status">VALID</span></div>
+      <label class="json-label" for="json-editor">config.json <span>UTF-8</span></label><textarea id="json-editor" class="json-editor" spellcheck="false" aria-describedby="config-error">${esc(JSON.stringify(config, null, 2))}</textarea><p id="config-error" class="form-error" role="alert"></p>
+      <div class="form-actions"><span class="unsaved" id="config-unsaved">${state.dirty ? "Perubahan belum disimpan" : ""}</span><button type="button" id="reset-config">Reset</button><button type="submit" class="primary" ${!currentProfile() ? "disabled" : ""}>${icon("check")} Save Config</button></div>
+    </section></div></form>`;
 }
 
 function renderAccounts() {
@@ -273,7 +298,7 @@ function desktopUpdatesAllowed() {
 }
 
 function renderUpdateSettings() {
-  return `<section class="panel update-settings" aria-labelledby="updates-heading"><div class="panel-header"><div><h2 id="updates-heading">Pembaruan aplikasi</h2><p>Rilis privat · LukizCookiez/gta-script-hub</p></div>${icon("download")}</div><p id="updates-status" role="status" aria-live="polite"></p><p id="updates-error" class="form-error" hidden></p><p class="field-help" id="updates-preview" ${desktopUpdatesAllowed() ? "hidden" : ""}>Hubungkan GitHub dan pasang update melalui aplikasi desktop .exe. Preview / development tidak menerima kredensial atau memasang update.</p><div class="update-settings-actions"><button id="updates-check">${icon("restart")} Periksa update</button><button id="updates-show">Detail rilis</button><button id="updates-disconnect">Putuskan GitHub</button></div><form id="updates-connect-form" autocomplete="off" ${desktopUpdatesAllowed() ? "" : "hidden"}><p class="field-help" id="updates-token-help">Gunakan fine-grained GitHub Personal Access Token (PAT) dari akun yang memiliki akses repositori. Pilih hanya <strong>LukizCookiez/gta-script-hub</strong> dan izin <strong>Contents: Read-only</strong>. Masukkan sekali untuk menghubungkan update privat.</p><div class="field"><label for="updates-token">GitHub PAT</label><input id="updates-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="updates-token-help" required maxlength="512"></div><button type="submit" class="primary">Hubungkan GitHub</button><p id="updates-connect-error" class="form-error" role="alert"></p></form></section>`;
+  return `<section class="panel update-settings" aria-labelledby="updates-heading"><div class="panel-header"><div><h2 id="updates-heading">Pembaruan aplikasi</h2><p>Rilis publik · LukizCookiez/gta-script-hub</p></div>${icon("download")}</div><p id="updates-status" role="status" aria-live="polite"></p><p id="updates-error" class="form-error" hidden></p><p class="field-help" id="updates-preview" ${desktopUpdatesAllowed() ? "hidden" : ""}>Hubungkan GitHub dan pasang update melalui aplikasi desktop .exe. Preview / development tidak menerima kredensial atau memasang update.</p><div class="update-settings-actions"><button id="updates-check">${icon("restart")} Periksa update</button><button id="updates-show">Detail rilis</button><button id="updates-disconnect">Putuskan GitHub</button></div><form id="updates-connect-form" autocomplete="off" ${desktopUpdatesAllowed() ? "" : "hidden"}><p class="field-help" id="updates-token-help">Gunakan fine-grained GitHub Personal Access Token (PAT) untuk menghubungkan pembaruan dalam aplikasi. Pilih hanya <strong>LukizCookiez/gta-script-hub</strong> dan izin <strong>Contents: Read-only</strong>. Unduhan langsung dari Releases publik tidak memerlukan token.</p><div class="field"><label for="updates-token">GitHub PAT</label><input id="updates-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="updates-token-help" required maxlength="512"></div><button type="submit" class="primary">Hubungkan GitHub</button><p id="updates-connect-error" class="form-error" role="alert"></p></form></section>`;
 }
 
 const updateStatusNames = {
@@ -540,6 +565,9 @@ function refreshList() {
   updateRuntime();
 }
 function bindList() {
+  $$('[data-auto-restart]').forEach((input) => {
+    input.onchange = () => toggleScriptAutoRestart(input);
+  });
   $$("[data-action]").forEach(
     (button) =>
       (button.onclick = () =>
@@ -561,6 +589,34 @@ function bindList() {
       }),
   );
   $$("[data-add]").forEach((button) => (button.onclick = openAddScript));
+}
+
+async function toggleScriptAutoRestart(input) {
+  const id = input.dataset.autoRestart;
+  const previous = state.data.config.script_auto_restart?.[id] ?? state.data.config.auto_restart;
+  const profileId = state.data.current_profile_id;
+  const hadFocus = document.activeElement === input;
+  input.disabled = true;
+  try {
+    const config = await api("set_script_auto_restart", {
+      script_id: id,
+      enabled: input.checked,
+    });
+    if (state.data.current_profile_id !== profileId) return;
+    state.data.config = config;
+    if (state.configDraft) {
+      state.configDraft.script_auto_restart = structuredClone(config.script_auto_restart);
+    }
+    const value = $(".restart-value", input.closest("label"));
+    value.textContent = input.checked ? "Aktif" : "Nonaktif";
+    toast(`${scriptName(id)}: auto-restart ${input.checked ? "aktif" : "nonaktif"}. Berlaku pada Run/Restart berikutnya.`);
+  } catch (error) {
+    input.checked = previous;
+    toast(error.message, true);
+  } finally {
+    input.disabled = !currentProfile();
+    if (hadFocus && input.isConnected && document.activeElement === document.body) input.focus();
+  }
 }
 
 async function perform(operation, payload, success) {
@@ -650,6 +706,14 @@ function validateConfig(config) {
     throw new Error("Target process harus nama file .exe.");
   if (typeof config.auto_restart !== "boolean")
     throw new Error("auto_restart harus boolean.");
+  const overrides = config.script_auto_restart === undefined ? {} : config.script_auto_restart;
+  if (
+    !overrides || typeof overrides !== "object" || Array.isArray(overrides) ||
+    Object.keys(overrides).length > 100 ||
+    Object.entries(overrides).some(([id, value]) =>
+      !/^[a-z0-9][a-z0-9-]{1,59}$/.test(id) || typeof value !== "boolean")
+  )
+    throw new Error("script_auto_restart harus berisi ID skrip dan boolean, maksimal 100 skrip.");
   if (
     !Array.isArray(config.favorite_scripts) ||
     config.favorite_scripts.some(

@@ -1,32 +1,35 @@
-# Verifikasi rilis 1.0.0
+# Verifikasi rilis 1.1.0
 
-Tanggal: 18 Desember 2026. Lingkungan lokal Windows x64, Python 3.13.18, WebView2 tersedia. Hasil di sini berlaku untuk pemeriksaan yang disebutkan; laptop pengguna tetap memerlukan uji terpisah.
+Tanggal: 19 Desember 2026. Lingkungan lokal Windows x64, Python 3.13.18, WebView2 tersedia. Hasil di sini berlaku untuk pemeriksaan yang disebutkan; pengujian penerimaan di laptop pengguna tetap memerlukan hasil terpisah.
 
 | Pemeriksaan | Hasil |
 | --- | --- |
-| Suite Python dan UI Playwright | 200 lulus, 2 dilewati karena izin symlink Windows |
-| Coverage suite | 83,42%, melewati batas 80% |
+| Suite Python dan UI Playwright | 234 lulus, 3 dilewati karena izin symlink Windows |
+| Coverage suite | 83,47%, melewati batas 80% |
 | JavaScript | `node --check web/app.js` lulus |
-| Ruff 0.14.10 | File Python terkait rilis dan updater lulus |
-| Dependency | `pip check` lulus |
-| Workflow | actionlint 1.7.12 lulus; action dipin ke commit SHA |
+| Ruff 0.14.10 | File Python rilis, metadata, updater, dan tes terkait lulus |
+| Dependency | `pip check` lulus; `pip-audit -r requirements.txt --strict` melaporkan tidak ada kerentanan dikenal |
+| Workflow | actionlint 1.7.12 dan parse YAML lulus; action dipin ke commit SHA |
 
-Uji updater mencakup versi numerik, penolakan metadata/aset tidak valid, batas ukuran, unduhan terputus, checksum berbeda, perubahan file sebelum pemasangan, penghapusan Authorization saat redirect lintas host, pembatalan pekerjaan, serta penyimpanan DPAPI Windows nyata. Respons error dan snapshot tidak mengembalikan token.
+## Build dan metadata 1.1.0
 
-Uji browser mencakup detail rilis sebagai teks, penolakan HTML aktif, progres tanpa mengganti fokus, Nanti, pemulihan lewat Settings, kolom PAT kosong kembali pada sukses/gagal, konfirmasi sebelum instalasi, serta config belum tersimpan. Screenshot lokal tersedia pada `artifacts/ui/update-card-{1380,1024,390}.png`; ini memakai rilis tiruan untuk pengujian.
+- `APP_VERSION` di `launcher/version.py` bernilai `1.1.0`; `tools/make_version_info.py` meregenerasi `tools/version_info.txt` dan `tests/test_version_metadata.py` memeriksa sinkronisasinya.
+- `cmd /c build.bat` membangun ulang `gta-script-hub.exe`. `tools/verify_build.py` lulus: resource versi PE `1.1.0.0`, CompanyName `LukizCookiez`, ProductName/FileDescription `GTA Script Hub`, versi File/Product sesuai `APP_VERSION`, OriginalFilename `gta-script-hub.exe`, dan LegalCopyright. Smoke test frozen, worker, resource, serta selftest Auto Fishing lulus.
+- Installer Inno Setup 6.7.4 `artifacts/release/GTA-Script-Hub-Setup-1.1.0.exe` dibangun dengan executable bertanda metadata di atas. Bootstrapper WebView2 bertanda tangan Microsoft Corporation dan hash input tercatat.
+- SHA-256 artefak final lokal: `gta-script-hub.exe` `e85c79023f6e324698fc0e2017ad5ac49c4f6f0600846a1bf912ae26418fc3fe`; `artifacts/release/GTA-Script-Hub-Setup-1.1.0.exe` `58a83985972995169c0ec53c52a9ff830ad006da5e8d1cb47fffc57010e4bf90`.
+- `artifacts/release/build-info.json` ditulis UTF-8 tanpa BOM dan mencatat `app_version: 1.1.0`, `app_signature_status: Unsigned`, `app_signature: NotSigned`, `installer_signature: NotSigned`; `tools/release_manifest.py verify --tag v1.1.0` dan `tools/verify_installer.ps1` lulus.
+- `tools/verify_installer.ps1 -InstallTest` lulus: setup diblokir saat mutex desktop aktif, pasang dan upgrade silent lulus smoke test, lalu uninstall mempertahankan sentinel data di `%APPDATA%\gta-script-hub`.
+- `tools/verify_update_handoff.py --installer artifacts/release/GTA-Script-Hub-Setup-1.1.0.exe` lulus: helper updater frozen, penantian bootloader, pemasangan ulang, dan pembukaan kembali WebView2; profil/config tetap identik dan uninstall membersihkan instalasi uji. Laporan: `artifacts/update-handoff/report.json`. Uji ini memakai versi sama dan melewati aksi unduh/konfirmasi UI, jadi bukan bukti update lintas versi dari GitHub.
 
-Review keamanan menemukan dan memperbaiki penafsiran tanda kutip Unicode pada path PowerShell, perlombaan startup dengan setup, dan status error yang menghalangi percobaan ulang instalasi. Tes regresi serta review Python lanjutan lulus. Review antislop tercatat pada [audit-002](anti-slop/audit-002-2026-12-18.md).
+## Perubahan fungsional yang diverifikasi
 
-Build PyInstaller dan smoke test frozen 1.0.0 lulus, termasuk worker, seluruh resource, dan selftest Auto Fishing tanpa input game. Verifikasi UI WebView2 lulus dengan dua worker bersamaan, restart mengganti PID, Stop All, dan nol browser error.
+- Logo dan ikon Command Hub dipakai pada UI, executable, dan installer; aset `assets/command-hub.ico` dan `web/command-hub.svg` tidak memerlukan CDN saat runtime.
+- Auto-restart per skrip: sakelar di kartu Dashboard disimpan per profil (`script_auto_restart`), tervalidasi di backend dan frontend, serta diwarisi dari default `auto_restart` bila belum diatur. Tes regresi dan UI mencakup penyimpanan per profil, penolakan nilai tidak valid, fokus keyboard, dan pewarisan default. Perubahan berlaku pada Run/Restart berikutnya; Stop manual dan selesai normal tidak memicu retry.
+- Teks aplikasi dan dokumentasi menjelaskan bahwa repository/Releases kini publik: unduhan manual tidak memerlukan login, sedangkan updater dalam aplikasi tetap memakai fine-grained PAT (`Contents: Read-only`) yang disimpan via DPAPI.
+- Workflow rilis tidak lagi mensyaratkan repository tetap privat; job publikasi mengunggah installer, `SHA256SUMS`, dan `build-info.json` lalu menerbitkan latest. Hook signing opsional lewat secret `SIGN_CERT_PFX_B64`/`SIGN_CERT_PFX_PASSWORD` tetap tersedia dan memberi peringatan bila artefak unsigned.
 
-Pengujian helper nyata menemukan PowerShell keluar tanpa mengeksekusi perintah ketika diluncurkan memakai `DETACHED_PROCESS`. Reproduksi kecil membandingkan flag proses dan mengisolasi penyebabnya. Helper memakai `CREATE_NO_WINDOW`, handshake kesiapan, mutex update, dan reset environment PyInstaller untuk pembukaan aplikasi baru. Tes regresi menjalankan PowerShell nyata dan memastikan helper siap sambil menunggu parent, tanpa mengeksekusi installer tiruan.
+## Batas verifikasi
 
-Installer Inno Setup 6.7.4 berhasil dibangun; versi, SHA-256, executable x64, dan hash input bundle terverifikasi. Bootstrapper WebView2 bertanda tangan Microsoft Corporation.
-
-`tools/verify_installer.ps1 -InstallTest` lulus: setup diblokir saat mutex desktop ada, pemasangan dan upgrade silent berhasil, kedua executable terpasang lulus smoke test, lalu uninstall mempertahankan sentinel data di `%APPDATA%\gta-script-hub`.
-
-`tools/verify_update_handoff.py` lulus terhadap paket final: instalasi ke direktori sementara, pembukaan desktop, worker frozen menjalankan helper bawaan, helper menunggu worker beserta parent bootloader keluar, installer memasang ulang, lalu WebView2 terbuka kembali. Hash profil/config dan skrip custom tetap identik; uninstall dan pembersihan proses selesai. Bukti lokal: `artifacts/update-handoff/report.json`. Uji ini memakai versi sama dan melewati aksi download/konfirmasi UI; tidak dinyatakan sebagai bukti update GitHub lintas versi.
-
-Hasil CI dan publikasi akan dicatat setelah verifikasinya selesai.
-
-Belum diuji pada laptop pengguna, Windows tanpa WebView2, upgrade antar dua versi berbeda, atau server GTA nyata. Installer dan aplikasi belum ditandatangani sertifikat code-signing. Hash rilis memeriksa integritas berkas; akses penerbit berasal dari repository GitHub privat melalui HTTPS.
+- Hook code-signing berhasil cepat-gagal diuji lokal tanpa `signtool.exe`/sertifikat: password kosong atau signtool hilang menghasilkan exit 1 dengan pesan jelas. Jalur sukses dengan sertifikat nyata, decode secret PFX di GitHub Actions, dan status Authenticode `Valid` belum diuji end-to-end.
+- Bukti lokal di dokumen ini tidak membuktikan run CI atau publikasi berhasil. Setelah commit, push, dan tag `v1.1.0`, periksa run workflow rilis serta aset Releases publik secara anonim; catat hasil aktualnya di catatan rilis/riwayat CI.
+- Belum diuji pada laptop pengguna, Windows tanpa WebView2, upgrade dari 1.0.0 ke 1.1.0 di perangkat nyata, atau server GTA nyata. Installer 1.1.0 belum ditandatangani sertifikat code-signing; SmartScreen dapat menampilkan peringatan penerbit tidak dikenal sampai sertifikat dan reputasi tersedia. Lihat [CODE_SIGNING.md](CODE_SIGNING.md).

@@ -94,6 +94,7 @@ class AppController:
                     "restart": self._restart,
                     "stop_all": self._stop_all,
                     "save_config": self._save_config,
+                    "set_script_auto_restart": self._set_script_auto_restart,
                     "reset_config": self._reset_config,
                     "add_profile": self._add_profile,
                     "switch_profile": self._switch_profile,
@@ -257,6 +258,9 @@ class AppController:
         if mode not in {m["id"] for m in entry["modes"]}:
             raise ValueError("Mode skrip tidak terdaftar.")
         config = self.profiles.config_store(profile["id"]).load()
+        config["auto_restart"] = config["script_auto_restart"].get(
+            entry["id"], config["auto_restart"]
+        )
         return entry["id"], self.registry.resolve(entry), mode, config, profile["id"]
 
     def _start(self, payload: dict) -> bool:
@@ -282,6 +286,17 @@ class AppController:
     def _save_config(self, payload: dict) -> dict:
         profile = self._profile()
         return self.profiles.config_store(profile["id"]).save(payload.get("config"))
+
+    def _set_script_auto_restart(self, payload: dict) -> dict:
+        profile = self._profile()
+        entry = self.registry.get(payload.get("script_id"))
+        enabled = payload.get("enabled")
+        if type(enabled) is not bool:
+            raise ValueError("Status auto-restart harus boolean.")
+        store = self.profiles.config_store(profile["id"])
+        config = store.load()
+        config["script_auto_restart"][entry["id"]] = enabled
+        return store.save(config)
 
     def _reset_config(self, _: dict) -> dict:
         profile = self._profile()
@@ -495,6 +510,7 @@ def preview_server(controller: AppController, port: int) -> ThreadingHTTPServer:
                 "/styles.css",
                 "/app.js",
                 "/lucide.min.js",
+                "/command-hub.svg",
             }:
                 self._reply(404, b"Not found", "text/plain")
                 return
@@ -504,7 +520,7 @@ def preview_server(controller: AppController, port: int) -> ThreadingHTTPServer:
                 content = content.replace(
                     b'content="desktop"', f'content="{token}"'.encode()
                 )
-            mime = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}[
+            mime = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}[
                 Path(name).suffix
             ]
             self._reply(200, content, mime + "; charset=utf-8")

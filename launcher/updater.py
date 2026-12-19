@@ -154,7 +154,7 @@ def _message(error: Exception, *, downloading: bool) -> str:
                 headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After"))):
             return "GitHub's request limit was reached. Try again later."
         if error.code in (403, 404):
-            return "The token cannot access this private repository or release. Check its Contents read permission."
+            return "The token cannot access this repository or release. Check its Contents read permission."
         return "GitHub could not complete the update request. Try again later."
     if isinstance(error, (URLError, TimeoutError, ConnectionError)):
         return "Could not reach GitHub. Check your connection and try again."
