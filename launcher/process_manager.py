@@ -18,7 +18,7 @@ from .storage import write_json
 from .process_job import ProcessJob
 
 
-ACTIVE = {"starting", "running", "stopping", "restarting"}
+ACTIVE = {"starting", "running", "stopping", "restarting", "paused"}
 
 
 @dataclass
@@ -118,10 +118,44 @@ class ProcessManager:
             run = self.runs.get(script_id)
             if not run or run.status not in ACTIVE:
                 raise ValueError("Skrip tidak sedang berjalan.")
+            if run.status == "paused" and run.process:
+                try:
+                    psutil.Process(run.process.pid).resume()
+                except psutil.Error:
+                    pass
             run.status = "stopping"
             run.stop.set()
             (run.directory / "stop").touch()
             self.log(script_id, "Stop diminta. Menunggu cleanup skrip.", "ACTION")
+
+    def pause(self, script_id: str) -> None:
+        """Tangguhkan proses worker tanpa mematikan sesinya."""
+        with self.lock:
+            run = self.runs.get(script_id)
+            if not run or run.status != "running" or not run.process:
+                raise ValueError("Skrip tidak sedang berjalan.")
+            try:
+                psutil.Process(run.process.pid).suspend()
+            except psutil.Error as exc:
+                raise ValueError(f"Proses worker tidak dapat dijeda: {exc}") from exc
+            run.status = "paused"
+            self.log(
+                script_id,
+                "Worker dijeda. Proses ditangguhkan sampai dilanjutkan.",
+                "ACTION",
+            )
+
+    def resume(self, script_id: str) -> None:
+        with self.lock:
+            run = self.runs.get(script_id)
+            if not run or run.status != "paused" or not run.process:
+                raise ValueError("Skrip tidak sedang dijeda.")
+            try:
+                psutil.Process(run.process.pid).resume()
+            except psutil.Error as exc:
+                raise ValueError(f"Proses worker tidak dapat dilanjutkan: {exc}") from exc
+            run.status = "running"
+            self.log(script_id, "Worker dilanjutkan.", "ACTION")
 
     def restart(
         self,
@@ -158,11 +192,24 @@ class ProcessManager:
             thread.join(timeout=6)
 
     def _command(self, run: Run, path: Path, output: Path) -> list[str]:
-        prefix = (
-            [sys.executable]
-            if getattr(sys, "frozen", False)
-            else [sys.executable, "-u", str(self.resources / "app.py")]
-        )
+        if getattr(sys, "frozen", False):
+            prefix = [sys.executable]
+        else:
+            # Source runs can start from any working directory or embeddable Python.
+            bootstrap = (
+                "import runpy, sys; "
+                "sys.path.insert(0, sys.argv[1]); "
+                "sys.argv = sys.argv[2:]; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
+            prefix = [
+                sys.executable,
+                "-u",
+                "-c",
+                bootstrap,
+                str(self.resources),
+                str(self.resources / "app.py"),
+            ]
         return [
             *prefix,
             "--worker",

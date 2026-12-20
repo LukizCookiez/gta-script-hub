@@ -1,6 +1,9 @@
 #ifndef AppVersion
   #error AppVersion must be supplied by build_installer.ps1
 #endif
+#ifndef NumericVersion
+  #define NumericVersion AppVersion
+#endif
 #ifndef AppExecutable
   #error AppExecutable must be supplied by build_installer.ps1
 #endif
@@ -18,7 +21,7 @@ AppVersion={#AppVersion}
 AppPublisher=LukizCookiez
 AppPublisherURL=https://github.com/LukizCookiez
 AppSupportURL=https://github.com/LukizCookiez/gta-script-hub
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 VersionInfoCompany=LukizCookiez
 VersionInfoCopyright=Copyright (c) 2026 LukizCookiez
 VersionInfoDescription=GTA Script Hub Setup

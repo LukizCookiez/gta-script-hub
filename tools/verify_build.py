@@ -41,15 +41,24 @@ with tempfile.TemporaryDirectory(prefix="hub-build-") as directory:
 
     version_text = (root / "launcher" / "version.py").read_text(encoding="utf-8")
     version_match = re.search(
-        r'(?m)^APP_VERSION\s*=\s*["\'](\d+\.\d+\.\d+)["\']\s*$', version_text
+        r'(?m)^APP_VERSION\s*=\s*["\']([^"\'\s]+)["\']\s*$', version_text
     )
     if not version_match:
         raise SystemExit(
-            "launcher/version.py must define APP_VERSION as X.Y.Z, "
+            "launcher/version.py must define APP_VERSION as SemVer X.Y.Z or X.Y.Z-prerelease, "
             f"got {version_text!r}."
         )
     app_version = version_match.group(1)
-    major, minor, build = app_version.split(".")
+    if not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+        r"(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+        r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?"
+        r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+        app_version,
+    ):
+        raise SystemExit(f"launcher/version.py has invalid APP_VERSION {app_version!r}.")
+    base_version = app_version.split("-", 1)[0].split("+", 1)[0]
+    major, minor, build = base_version.split(".")
     expected = f"{major}.{minor}.{build}.0"
 
     from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable

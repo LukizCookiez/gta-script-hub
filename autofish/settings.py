@@ -5,7 +5,7 @@ import re
 from copy import deepcopy
 
 from .calibration import validate_profiles
-from .config import _INT_LIMITS, _HOTKEY_RE
+from .config import _BOOL_KEYS, _INT_LIMITS, _HOTKEY_RE
 from .paths import asset_dir, bundle_dir
 from launcher.storage import read_json
 
@@ -35,7 +35,7 @@ def validate_settings(raw: object) -> dict:
             raise ValueError(
                 f"autofish.{key}: isi bilangan bulat {minimum} sampai {maximum}."
             )
-    for key in ("cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay"):
+    for key in _BOOL_KEYS:
         if type(result[key]) is not bool:
             raise ValueError(f"autofish.{key} harus boolean.")
     widescreen = result.get("widescreen")
@@ -46,6 +46,10 @@ def validate_settings(raw: object) -> dict:
     ):
         raise ValueError("autofish.widescreen harus 'auto', 'on', atau 'off'.")
     result["widescreen"] = widescreen.strip().lower()
+    mode = result.get("input_mode")
+    if not isinstance(mode, str) or mode.strip().lower() not in ("scan", "vk"):
+        raise ValueError("autofish.input_mode harus 'scan' atau 'vk'.")
+    result["input_mode"] = mode.strip().lower()
     try:
         result["calibration_profiles"] = validate_profiles(
             result.get("calibration_profiles", {})

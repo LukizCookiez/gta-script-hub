@@ -18,8 +18,11 @@ const iconNames = {
   inventory: "Backpack",
   code: "CodeXml",
   play: "Play",
+  pause: "Pause",
   stop: "Square",
   restart: "RotateCw",
+  lock: "LockKeyhole",
+  file: "FileCode2",
   download: "Download",
   trash: "Trash2",
   expand: "Maximize",
@@ -53,7 +56,13 @@ const esc = (value) =>
         ch
       ],
   );
-const activeStates = new Set(["starting", "running", "stopping", "restarting"]);
+const activeStates = new Set([
+  "starting",
+  "running",
+  "stopping",
+  "restarting",
+  "paused",
+]);
 const pageNames = {
   dashboard: "Dashboard",
   library: "Script Library",
@@ -61,19 +70,23 @@ const pageNames = {
   console: "Live Console",
   accounts: "Account & Profiles",
   settings: "Settings / Build",
+  runner: "Runner",
 };
 const stateNames = {
-  idle: "Idle",
-  starting: "Starting",
-  running: "Running",
-  stopping: "Stopping",
-  stopped: "Stopped",
-  restarting: "Restarting",
+  idle: "Berhenti",
+  starting: "Berjalan",
+  running: "Berjalan",
+  stopping: "Menghentikan",
+  stopped: "Berhenti",
+  restarting: "Berjalan",
+  paused: "Jeda",
   error: "Error",
 };
 const state = {
   data: null,
   page: "dashboard",
+  runnerId: null,
+  logFilter: null,
   filter: "all",
   search: "",
   states: {},
@@ -175,11 +188,16 @@ function updateShell() {
     : "Buat profil lokal";
   $("#profile-avatar").textContent = profile ? initials(profile.username) : "?";
   $("#server-name").textContent = profile?.server || "Arsy Asia GTA";
+  fillLogFilters();
+  updateMetrics(state.data.metrics);
+}
+
+function fillLogFilters() {
   const select = $("#log-script");
+  if (!select) return;
   const selected = select.value;
   select.innerHTML = `<option value="">Semua skrip</option>${state.data.scripts.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}`;
   select.value = selected;
-  updateMetrics(state.data.metrics);
 }
 
 function updateMetrics(metrics) {
@@ -192,6 +210,8 @@ function updateMetrics(metrics) {
     : "Proses game belum terdeteksi";
   $("#game-dot").classList.toggle("accent", metrics.game_detected);
   $("#game-dot").dataset.detected = String(metrics.game_detected);
+  const dashDot = $("#dash-game-dot");
+  if (dashDot) dashDot.dataset.detected = String(metrics.game_detected);
 }
 
 function filteredScripts() {
@@ -221,18 +241,83 @@ function card(script) {
     <div class="card-top"><div class="script-icon">${icon(script.icon)}</div>${badge(script.id)}</div>
     <div class="card-title-row"><h2>${esc(script.name)}</h2><button class="favorite" data-favorite="${esc(script.id)}" title="${favorite ? "Hapus dari" : "Tambah ke"} favorit" aria-label="Favorit ${esc(script.name)}" aria-pressed="${favorite}">${icon("star")}</button></div>
     <p>${esc(script.description)}</p>
-    <div class="card-meta"><span>${esc(script.category)}</span><span>·</span>${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}<code>${esc(script.path)}</code></div>
+    <div class="card-meta"><span>${esc(script.category)}</span><span>·</span><span>${script.modes.length} mode</span><span>·</span>${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}<code>${esc(script.path)}</code></div>
     <div class="card-recovery">
       <label class="restart-setting"><span>Auto-restart</span><span class="restart-value">${restart ? "Aktif" : "Nonaktif"}</span><input type="checkbox" role="switch" data-auto-restart="${esc(script.id)}" aria-label="Auto-restart ${esc(script.name)}" aria-describedby="restart-help-${esc(script.id)}" ${restart ? "checked" : ""} ${currentProfile() ? "" : "disabled"}><span class="switch-track" aria-hidden="true"></span></label>
       <small id="restart-help-${esc(script.id)}">${currentProfile() ? `Saat crash · maks. ${config.retry_limit} retry · jeda ${config.restart_delay_ms / 1000} dtk.<br>Disimpan per profil. Berlaku pada Run/Restart berikutnya.` : "Pilih profil untuk mengatur auto-restart."}</small>
     </div>
-    <div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="Restart ${esc(script.name)}" title="Restart ${esc(script.name)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button></div>
+    <div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="Restart ${esc(script.name)}" title="Restart ${esc(script.name)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button><a class="icon-button runner-link" href="#runner/${esc(script.id)}" aria-label="Buka Runner ${esc(script.name)}" title="Buka Runner">${icon("terminal")}</a></div>
   </article>`;
+}
+
+function activeEntries() {
+  return Object.entries(state.states || {})
+    .filter(([, run]) => activeStates.has(run.status))
+    .sort((a, b) => (a[1].started_at || 0) - (b[1].started_at || 0));
+}
+
+function sessionBanner(active) {
+  if (!active.length) return "";
+  const [id, run] = active[0];
+  const script = state.data.scripts.find((s) => s.id === id);
+  const paused = run.status === "paused";
+  const profile = state.data.profiles.find((p) => p.id === run.profile_id);
+  const mode = (script?.modes || []).find((m) => m.id === run.mode);
+  return `<div class="session-banner" id="session-banner">
+    <span class="session-ping" aria-hidden="true"></span>
+    <div class="session-copy"><strong>${esc(script?.name || scriptName(id))} ${paused ? "dijeda" : "sedang berjalan"}</strong><small>PID ${run.pid || "…"} · ${esc(mode?.label || run.mode || "mode default")}${profile ? ` · ${esc(profile.username)}` : ""}${active.length > 1 ? ` · +${active.length - 1} proses lain` : ""}</small></div>
+    <div class="session-actions"><a class="button-link" href="#runner/${esc(id)}">Buka Runner</a><button data-session-stop="${esc(id)}">Stop</button></div>
+  </div>`;
+}
+
+function syncSessionSlot() {
+  const slot = $("#session-slot");
+  if (!slot) return;
+  const html = sessionBanner(activeEntries());
+  if (slot.innerHTML.trim() !== html.trim()) slot.innerHTML = html;
+  $$("[data-session-stop]", slot).forEach((button) => {
+    if (button.dataset.bound === "1") return;
+    button.dataset.bound = "1";
+    button.onclick = () => runAction("stop", button.dataset.sessionStop);
+  });
 }
 
 function renderDashboard() {
   const profile = currentProfile();
-  return `${heading("Dashboard", "Jalankan skrip, pantau proses, dan kendalikan sesi kamu.", `<button class="heading-action" data-stop-all>${icon("stop")} Stop All</button>`)}${!profile ? `<div class="notice"><span>${icon("user")}Buat profil lokal untuk menyimpan preset dan mulai menjalankan skrip.</span><button data-auth>Buat profil</button></div>` : ""}${toolbar()}<div class="demo-notice">${icon("info")}Auto Fishing mengirim input hanya saat jendela game target aktif. Skrip custom berjalan dengan hak akun Windows kamu.</div><div class="script-grid" id="script-grid">${gridContent()}</div><div class="session-strip"><span><strong id="active-total">0</strong> proses aktif</span><span><strong>${state.data.scripts.length}</strong> skrip terdaftar</span><span class="right">Preset: <strong>${esc(profile?.username || "Belum dipilih")}</strong></span></div>`;
+  const active = activeEntries();
+  const target = state.data.config.target_process || "gta_sa.exe";
+  const build = state.data.build.version ? `v${state.data.build.version}` : "dev";
+  const detected = Boolean(state.data.metrics?.game_detected);
+  return `<div class="dash-shell">
+    <header class="dash-head">
+      <div class="dash-heading">
+        <div><div class="page-kicker">SAMP / ARSY ASIA</div><h1>Dashboard</h1><p>Pilih skrip, jalankan sesi, dan pantau target game dari satu papan.</p></div>
+        <div class="dash-head-actions"><button class="heading-action" data-stop-all>${icon("stop")} Stop All</button><button class="heading-action" data-add>${icon("plus")} Skrip baru</button></div>
+      </div>
+      <div class="dash-status">
+        <div class="lock-pill ${active.length ? "is-locked" : ""}" id="lock-pill" data-state="${active.length ? "locked" : "free"}" title="Indikator sesi fokus. Launcher tetap dapat menjalankan proses lain.">
+          <span class="lock-glyph">${icon("lock")}</span>
+          <span class="lock-copy"><strong><span id="lock-count">${active.length ? 1 : 0}</span> / 1 Skrip Aktif</strong><small>Mode Satu Skrip</small></span>
+          <span class="lock-orbit" aria-hidden="true"><i></i></span>
+        </div>
+        <div class="dash-facts">
+          <span class="dash-fact"><span class="fact-label">Target</span><code id="dash-target">${esc(target)}</code><span class="status-dot" id="dash-game-dot" data-detected="${detected}"></span></span>
+          <span class="dash-fact"><span class="fact-label">Profil</span><strong>${esc(profile?.username || "Belum dipilih")}</strong></span>
+          <span class="dash-fact"><span class="fact-label">Build</span><strong>${esc(build)}</strong></span>
+        </div>
+      </div>
+      <div id="session-slot">${sessionBanner(active)}</div>
+    </header>
+    ${!profile ? `<div class="notice"><span>${icon("user")}Buat profil lokal untuk menyimpan preset dan mulai menjalankan skrip.</span><button data-auth>Buat profil</button></div>` : ""}
+    ${toolbar()}
+    <div class="script-grid" id="script-grid">${gridContent()}</div>
+    <footer class="dash-footer">
+      <span class="dash-footer-item"><strong id="active-total">0</strong> proses aktif</span>
+      <span class="dash-footer-item"><strong>${state.data.scripts.length}</strong> skrip terdaftar</span>
+      <span class="dash-footer-item"><a href="#config">${icon("file")}config.json</a></span>
+      <span class="dash-footer-item dash-footer-right">${icon("lock")}Mode satu skrip · ${esc(build)}</span>
+    </footer>
+  </div>`;
 }
 function gridContent() {
   const scripts = filteredScripts();
@@ -242,6 +327,7 @@ function gridContent() {
 function renderLibrary() {
   return `${heading("Script Library", "Semua modul yang terdaftar di workspace lokal.", `<button class="heading-action" data-template>${icon("code")} Buat template</button>`)}${toolbar()}<div class="library-list" id="library-list">${libraryContent()}</div><div class="demo-notice">${icon("info")}Skrip custom disalin ke folder data agar tetap tersedia setelah build diperbarui.</div>`;
 }
+
 function libraryContent() {
   const scripts = filteredScripts();
   return scripts.length
@@ -256,6 +342,97 @@ function libraryContent() {
         "Coba nama lain atau reset filter.",
         `<button data-clear-filter>Reset filter</button>`,
       );
+}
+
+function runnerLogs(id) {
+  return state.logs.filter((row) => row.script_id === id).slice(-80);
+}
+
+function logRows(rows) {
+  return rows
+    .map(
+      (row) =>
+        `<div class="log-row" data-level="${esc(row.level)}"><span class="log-time">${new Date(row.time * 1000).toLocaleTimeString("id-ID", { hour12: false }).replaceAll(".", ":")}</span><span class="log-level">[${esc(row.level)}]</span><span class="log-script" title="${esc(scriptName(row.script_id))}">${esc(row.script_id)}</span><span class="log-message">${esc(row.message)}</span></div>`,
+    )
+    .join("");
+}
+
+function runnerLogContent(id) {
+  const logs = runnerLogs(id);
+  return logs.length
+    ? logRows(logs)
+    : `<p class="console-empty">Belum ada output untuk skrip ini. Jalankan sesi untuk mulai memantau log.</p>`;
+}
+
+function renderRunner() {
+  const id = state.runnerId;
+  const script = state.data.scripts.find((s) => s.id === id);
+  if (!script)
+    return `${heading("Runner", "Skrip tidak ditemukan di workspace lokal.")}${empty("Skrip tidak tersedia", "Kembali ke Dashboard dan pilih skrip lain.", `<a class="button-link" href="#dashboard">Ke Dashboard</a>`)}`;
+  const run = state.states[id] || {};
+  const status = statusOf(id);
+  const active = activeStates.has(status);
+  const paused = status === "paused";
+  const restart = state.data.config.script_auto_restart?.[id] ?? state.data.config.auto_restart;
+  const path = script.custom
+    ? `${state.data.data_dir}\\scripts\\${script.path}`
+    : `scripts/${script.path}`;
+  const mode = state.modes[id] || script.modes[0].id;
+  const started = run.started_at
+    ? new Date(run.started_at * 1000).toLocaleString("id-ID")
+    : "Belum aktif";
+  const profile = state.data.profiles.find((p) => p.id === run.profile_id);
+  const sound = getPreference("runner-sound") === "on";
+  const logs = runnerLogs(id);
+  return `<div class="runner-page">
+    <a class="back-link" href="#dashboard">${icon("dashboard")} Dashboard</a>
+    <header class="runner-head">
+      <div class="runner-identity"><div class="script-icon">${icon(script.icon)}</div><div><div class="page-kicker">RUNNER / ${esc(script.category).toUpperCase()}</div><h1>${esc(script.name)} ${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}</h1><p>${esc(script.description)}</p><div class="runner-sub"><code>${esc(path)}</code><span>·</span>${badge(id)}<span>·</span><span>${script.modes.length} mode</span></div></div></div>
+      <div class="runner-actions">
+        <button class="primary" data-runner-action="start" ${active ? "disabled" : ""}>${icon("play")} Mulai</button>
+        <button data-runner-action="pause" ${status === "running" ? "" : "disabled"}>${icon("pause")} Jeda</button>
+        <button data-runner-action="resume" ${paused ? "" : "disabled"}>${icon("play")} Lanjutkan</button>
+        <button data-runner-action="restart" ${!active ? "disabled" : ""}>${icon("restart")} Ulangi</button>
+        <button class="stop-button" data-runner-action="stop" ${!active ? "disabled" : ""}>${icon("stop")} Stop</button>
+      </div>
+    </header>
+    <div class="runner-grid">
+      <section class="panel runner-config">
+        <div class="panel-header"><div><h2>Sesi runner</h2><p>Mode dipakai pada Mulai atau Ulangi berikutnya.</p></div>${icon("sliders")}</div>
+        <div class="field"><label for="runner-mode">Mode eksekusi</label><select id="runner-mode">${script.modes.map((m) => `<option value="${esc(m.id)}" ${mode === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div>
+        <label class="restart-setting runner-switch"><span>Auto-restart</span><span class="restart-value">${restart ? "Aktif" : "Nonaktif"}</span><input type="checkbox" role="switch" data-auto-restart="${esc(id)}" aria-label="Auto-restart ${esc(script.name)}" ${restart ? "checked" : ""} ${currentProfile() ? "" : "disabled"}><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="checkbox-field"><input id="runner-sound" type="checkbox" ${sound ? "checked" : ""}> Suara notifikasi saat sesi berhenti atau error</label>
+        <dl class="info-list"><dt>Status</dt><dd>${badge(id)}</dd><dt>Worker PID</dt><dd>${run.pid || "Belum aktif"}</dd><dt>Mode runtime</dt><dd>${esc((script.modes.find((m) => m.id === run.mode) || {}).label || "Belum aktif")}</dd><dt>Mulai</dt><dd>${esc(started)}</dd><dt>Profil</dt><dd>${esc(profile?.username || "Belum dipilih")}</dd><dt>Retries</dt><dd>${run.retries || 0}</dd><dt>Exit code</dt><dd>${run.exit_code ?? "-"}</dd></dl>
+        <div class="runner-config-actions"><button id="runner-reload">${icon("restart")} Muat ulang config</button><a class="button-link" href="#config">Edit config</a><button data-details="${esc(id)}">${icon("sliders")} Detail</button></div>
+      </section>
+      <section class="panel runner-log-panel">
+        <div class="panel-header"><div><h2>Log sesi</h2><p>Hanya output ${esc(script.name)}.</p></div>${icon("terminal")}</div>
+        <div class="runner-log" id="runner-log" tabindex="0" aria-label="Log ${esc(script.name)}">${runnerLogContent(id)}</div>
+        <div class="runner-log-foot"><span>${logs.length} baris</span><a class="button-link" href="#console">Buka Live Console</a></div>
+      </section>
+    </div>
+  </div>`;
+}
+
+function consolePanel() {
+  return `<section class="console-panel" id="console-panel" aria-labelledby="console-heading">
+    <header class="console-header">
+      <div class="console-title">${icon("terminal")}<h2 id="console-heading">Live Console</h2><span class="console-indicator" id="console-indicator">READY</span></div>
+      <div class="console-tools">
+        <label class="sr-only" for="log-script">Filter skrip</label><select id="log-script"><option value="">Semua skrip</option></select>
+        <label class="sr-only" for="log-level">Filter level log</label><select id="log-level"><option value="">Semua level</option><option>INFO</option><option>OK</option><option>WARN</option><option>ERROR</option><option>ACTION</option></select>
+        <button class="icon-button" id="export-logs" aria-label="Export log" title="Export log">${icon("download")}</button>
+        <button class="icon-button" id="clear-logs" aria-label="Bersihkan tampilan log" title="Bersihkan tampilan log">${icon("trash")}</button>
+        <button class="icon-button" id="expand-console" aria-label="Perbesar console" title="Perbesar console" aria-expanded="false">${icon("expand")}</button>
+      </div>
+    </header>
+    <div class="console-output" id="log-output" tabindex="0" aria-label="Log proses, tekan Tab untuk keluar"><p class="console-empty">Belum ada output. Jalankan satu skrip untuk mulai memantau log.</p></div>
+    <footer class="console-footer"><span id="log-count">0 baris</span><span>stdout + stderr</span><button id="follow-logs" class="text-button" aria-pressed="true"><span class="status-dot"></span><span>Auto-scroll aktif</span></button></footer>
+  </section>`;
+}
+
+function renderConsole() {
+  return `${heading("Live Console", "Output proses yang sebenarnya, dengan filter skrip dan level log.")}${consolePanel()}`;
 }
 
 const numberFields = [
@@ -297,20 +474,27 @@ function desktopUpdatesAllowed() {
   return !!state.data?.build.frozen && !!window.pywebview?.api;
 }
 
+function updatesInstallable(update) {
+  return !!(
+    update &&
+    (update.mock || (desktopUpdatesAllowed() && update.install_enabled))
+  );
+}
+
 function renderUpdateSettings() {
-  return `<section class="panel update-settings" aria-labelledby="updates-heading"><div class="panel-header"><div><h2 id="updates-heading">Pembaruan aplikasi</h2><p>Rilis publik · LukizCookiez/gta-script-hub</p></div>${icon("download")}</div><p id="updates-status" role="status" aria-live="polite"></p><p id="updates-error" class="form-error" hidden></p><p class="field-help" id="updates-preview" ${desktopUpdatesAllowed() ? "hidden" : ""}>Hubungkan GitHub dan pasang update melalui aplikasi desktop .exe. Preview / development tidak menerima kredensial atau memasang update.</p><div class="update-settings-actions"><button id="updates-check">${icon("restart")} Periksa update</button><button id="updates-show">Detail rilis</button><button id="updates-disconnect">Putuskan GitHub</button></div><form id="updates-connect-form" autocomplete="off" ${desktopUpdatesAllowed() ? "" : "hidden"}><p class="field-help" id="updates-token-help">Gunakan fine-grained GitHub Personal Access Token (PAT) untuk menghubungkan pembaruan dalam aplikasi. Pilih hanya <strong>LukizCookiez/gta-script-hub</strong> dan izin <strong>Contents: Read-only</strong>. Unduhan langsung dari Releases publik tidak memerlukan token.</p><div class="field"><label for="updates-token">GitHub PAT</label><input id="updates-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="updates-token-help" required maxlength="512"></div><button type="submit" class="primary">Hubungkan GitHub</button><p id="updates-connect-error" class="form-error" role="alert"></p></form></section>`;
+  return `<section class="panel update-settings" aria-labelledby="updates-heading"><div class="panel-header"><div><h2 id="updates-heading">App updates</h2><p>Public releases · LukizCookiez/gta-script-hub</p></div>${icon("download")}</div><p id="updates-status" role="status" aria-live="polite"></p><p id="updates-error" class="form-error" role="alert" hidden></p><p class="field-help" id="updates-installed">Installed version: <strong>${esc(state.data.build.version)}</strong></p><label class="checkbox-field"><input type="checkbox" id="updates-auto-check">Check for updates automatically</label><p class="field-help">Checks GitHub Releases when the app starts and every 6 hours. You can still check manually at any time.</p><p class="field-help" id="updates-preview" hidden></p><p class="field-help" id="updates-last-check"></p><div class="update-settings-actions"><button id="updates-check" type="button">${icon("restart")} Check for updates</button><button id="updates-action" class="primary" type="button" hidden>Update</button><button id="updates-show" type="button" hidden>Release details</button></div></section>`;
 }
 
 const updateStatusNames = {
-  disconnected: "GitHub belum terhubung.",
-  idle: "Siap memeriksa update. Akses GitHub diverifikasi saat pemeriksaan.",
-  checking: "Memeriksa rilis terbaru…",
-  current: "Aplikasi sudah versi terbaru.",
-  available: "Versi baru tersedia untuk diunduh.",
-  downloading: "Mengunduh update… Kamu dapat melanjutkan bekerja.",
-  ready: "Unduhan selesai. Update siap dipasang.",
-  installing: "Menghentikan skrip dan menutup aplikasi untuk memasang update…",
-  error: "Pembaruan gagal. Periksa koneksi dan akses GitHub, lalu coba lagi.",
+  disconnected: "Ready to check public releases.",
+  idle: "Ready to check for updates.",
+  checking: "Checking for the latest release...",
+  current: "You are on the latest version.",
+  available: "A new version is ready to download.",
+  downloading: "Downloading the update. You can keep working.",
+  ready: "Download complete. The update is ready to install.",
+  installing: "Installing... The app will close and restart automatically.",
+  error: "Update failed. Check your connection and try again.",
 };
 
 function setUpdateText(selector, value) {
@@ -325,58 +509,172 @@ function updateBytes(value) {
     : `${Math.round(bytes / 1024)} KB`;
 }
 
+function updateChangelog(update) {
+  const source = Array.isArray(update.changelog)
+    ? update.changelog
+    : Array.isArray(update.release_notes)
+      ? update.release_notes
+      : [];
+  let items = source.map((item) => String(item ?? "").trim()).filter(Boolean);
+  if (!items.length) {
+    items = String(update.notes || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*]\s+/, ""))
+      .filter(Boolean);
+  }
+  return items;
+}
+
+function renderUpdateChangelog(update) {
+  const list = $("#update-changelog");
+  const more = $("#update-more");
+  if (!list) return;
+  const items = updateChangelog(update);
+  const shown = items.slice(0, 6);
+  list.replaceChildren(
+    ...(shown.length
+      ? shown.map((text) => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          return item;
+        })
+      : [
+          Object.assign(document.createElement("li"), {
+            className: "update-changelog-empty",
+            textContent: "Release notes are not available yet.",
+          }),
+        ]),
+  );
+  const extra = items.length - shown.length;
+  if (more) {
+    more.textContent = extra > 0 ? `... and ${extra} more` : "";
+    more.hidden = extra <= 0;
+  }
+}
+
+function updateCheckTime(value) {
+  if (!value) return "Not checked yet.";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return `Last checked: ${value}`;
+  return `Last checked: ${date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  })}`;
+}
+
 function focusUpdateFallback() {
   const settings = $('nav [data-page="settings"]');
   (settings.getClientRects().length ? settings : $("#mobile-menu")).focus();
 }
 
 function renderUpdate() {
-  const update = state.update || { status: "disconnected" };
-  const status = update.status;
-  const busy = state.updateBusy || ["checking", "downloading", "installing"].includes(status);
-  const message = updateStatusNames[status] || "Status update belum tersedia.";
-  const visible = !!update.version && !update.dismissed &&
-    ["available", "downloading", "ready", "installing", "error"].includes(status);
+  const update = state.update || { status: "idle" };
+  const status = update.status || "idle";
+  const busy =
+    state.updateBusy ||
+    ["checking", "downloading", "installing"].includes(status);
+  const message = updateStatusNames[status] || updateStatusNames.idle;
+  const visible =
+    !!update.version &&
+    !update.dismissed &&
+    ["available", "downloading", "ready", "installing", "error"].includes(
+      status,
+    );
   const card = $("#update-card");
+  if (!card) return;
   const returnFocus = !visible && card.contains(document.activeElement);
   card.hidden = !visible;
   if (returnFocus) focusUpdateFallback();
   document.body.classList.toggle("update-visible", visible);
-  setUpdateText("#update-title", status === "installing" ? "Memasang update" : status === "ready" ? "Siap dipasang" : status === "error" ? "Update perlu dicoba lagi" : "Update tersedia");
-  setUpdateText("#update-version", `${update.current_version || state.data?.build.version || ""} → ${update.version || ""}`);
-  const notes = String(update.notes || "Catatan rilis belum tersedia.");
-  setUpdateText("#update-notes", notes.length > 240 ? `${notes.slice(0, 240)}…` : notes);
-  setUpdateText("#update-status", message);
-  setUpdateText("#update-card-error", String(update.error || ""));
-  $("#update-card-error").hidden = !update.error;
-  $("#update-progress-wrap").hidden = status !== "downloading";
-  const total = Math.max(0, Number(update.total_bytes) || 0);
-  const downloaded = Math.max(0, Number(update.downloaded_bytes) || 0);
-  const progress = $("#update-progress");
-  if (total) progress.value = Math.min(100, downloaded / total * 100);
-  else progress.removeAttribute("value");
-  setUpdateText("#update-progress-text", total
-    ? `${Math.min(100, Math.floor(downloaded / total * 100))}% · ${updateBytes(downloaded)} / ${updateBytes(total)}`
-    : `${updateBytes(downloaded)} diunduh · ukuran belum diketahui`);
-  const action = $("#update-action");
-  setUpdateText("#update-action", status === "installing" ? "Menutup aplikasi…" : status === "ready" ? "Pasang & tutup aplikasi" : status === "downloading" ? "Mengunduh…" : status === "error" ? "Coba lagi" : "Unduh update");
-  action.disabled = busy || !desktopUpdatesAllowed() || !update.connected ||
-    (status === "ready" && !update.install_enabled);
-  $("#update-later").disabled = state.updateBusy || status === "installing";
-  setUpdateText("#updates-status", `${message}${update.version ? ` Versi ${update.version}.` : ""}${update.current_version ? ` Terpasang: ${update.current_version}.` : ""}`);
-  setUpdateText("#updates-error", String(update.error || ""));
-  if ($("#updates-error")) $("#updates-error").hidden = !update.error;
-  if ($("#updates-check")) {
-    setUpdateText("#updates-action", action.textContent);
-    $("#updates-action").hidden = !update.version || !["available", "downloading", "ready", "installing", "error"].includes(status);
-    $("#updates-action").disabled = action.disabled;
-    $("#updates-check").disabled = busy || !update.connected;
-    $("#updates-show").hidden = !update.version;
-    $("#updates-disconnect").hidden = !update.connected;
-    $("#updates-disconnect").disabled = state.updateBusy || !desktopUpdatesAllowed() || ["downloading", "installing"].includes(status);
-    $("#updates-connect-form").hidden = !desktopUpdatesAllowed() || !!update.connected;
-    $("#updates-connect-form button").disabled = state.updateBusy;
+  const current = update.current_version || state.data?.build.version || "";
+  const error = String(update.error || "");
+  const actionText =
+    status === "installing"
+      ? "Installing..."
+      : status === "ready"
+        ? "Install update"
+        : status === "downloading"
+          ? "Downloading..."
+          : status === "error"
+            ? "Try again"
+            : "Update";
+  if (visible) {
+    setUpdateText(
+      "#update-title",
+      `GTA Script Hub ${update.version} is available`,
+    );
+    setUpdateText(
+      "#update-version",
+      current ? `Current version ${current}` : `Version ${update.version}`,
+    );
+    const required = $("#update-required");
+    required.hidden = !update.required;
+    renderUpdateChangelog(update);
+    setUpdateText("#update-status", message);
+    setUpdateText("#update-card-error", error);
+    $("#update-card-error").hidden = !error;
+    $("#update-progress-wrap").hidden = status !== "downloading";
+    const total = Math.max(0, Number(update.total_bytes) || 0);
+    const downloaded = Math.max(0, Number(update.downloaded_bytes) || 0);
+    const progress = $("#update-progress");
+    if (total) progress.value = Math.min(100, (downloaded / total) * 100);
+    else progress.removeAttribute("value");
+    setUpdateText(
+      "#update-progress-text",
+      total
+        ? `${Math.min(100, Math.floor((downloaded / total) * 100))}% · ${updateBytes(downloaded)} / ${updateBytes(total)}`
+        : `${updateBytes(downloaded)} downloaded · size unknown`,
+    );
+    const action = $("#update-action");
+    setUpdateText("#update-action", actionText);
+    action.disabled =
+      busy || (status === "ready" && !updatesInstallable(update));
+    const locked = state.updateBusy || status === "installing";
+    $("#update-later").disabled = locked;
+    $("#update-close").disabled = locked;
+    const skip = $("#update-skip");
+    skip.hidden = !!update.required;
+    skip.disabled = busy || status === "installing";
   }
+  setUpdateText(
+    "#updates-status",
+    `${message}${update.version ? ` Version ${update.version}.` : ""}${current ? ` Installed: ${current}.` : ""}`,
+  );
+  setUpdateText("#updates-error", error);
+  const settingsError = $("#updates-error");
+  if (settingsError) settingsError.hidden = !error;
+  const auto = $("#updates-auto-check");
+  if (auto) {
+    auto.checked = update.auto_check !== false;
+    auto.disabled = state.updateBusy || status === "installing";
+  }
+  setUpdateText("#updates-last-check", updateCheckTime(update.last_check_at));
+  const preview = $("#updates-preview");
+  if (preview) {
+    preview.textContent = update.mock
+      ? "Mock update mode is on. No files are downloaded or installed."
+      : !desktopUpdatesAllowed()
+        ? "Preview mode cannot install updates. Use the installed desktop app to install."
+        : "";
+    preview.hidden = !preview.textContent;
+  }
+  const check = $("#updates-check");
+  if (check) check.disabled = busy || state.updateBusy;
+  const settingsAction = $("#updates-action");
+  if (settingsAction) {
+    settingsAction.hidden =
+      !update.version ||
+      !["available", "downloading", "ready", "installing", "error"].includes(
+        status,
+      );
+    settingsAction.textContent = actionText;
+    settingsAction.disabled =
+      state.updateBusy ||
+      busy ||
+      (status === "ready" && !updatesInstallable(update));
+  }
+  const show = $("#updates-show");
+  if (show) show.hidden = !update.version;
 }
 
 function acceptUpdate(snapshot) {
@@ -386,16 +684,24 @@ function acceptUpdate(snapshot) {
   renderUpdate();
 }
 
-async function updateCommand(operation) {
-  if (state.updateBusy) return;
-  if (["download_update", "disconnect_updates", "install_update"].includes(operation) && !desktopUpdatesAllowed()) return;
+async function updateCommand(operation, payload) {
+  if (state.updateBusy) return false;
+  if (operation === "install_update" && !updatesInstallable(state.update))
+    return false;
   state.updateBusy = true;
   renderUpdate();
   try {
-    const result = await api(operation);
-    if (operation === "install_update" && result === false)
-      throw new Error("Pemasangan belum dimulai. Coba lagi dari pembaruan aplikasi.");
-    if (operation !== "install_update") acceptUpdate(result);
+    const result = await api(operation, payload);
+    if (operation === "install_update") {
+      if (result === false)
+        throw new Error(
+          "Installation did not start. Try again from App updates.",
+        );
+      state.update = { ...(state.update || {}), status: "installing", error: "" };
+      if (state.data) state.data.update = state.update;
+      return true;
+    }
+    acceptUpdate(result);
     return true;
   } catch (error) {
     if (operation === "install_update") modalError(error.message);
@@ -410,26 +716,50 @@ async function updateCommand(operation) {
 function openUpdateDetails() {
   const update = state.update;
   if (!update?.version) return;
-  modal(`Rilis ${esc(update.version)}`, `Versi terpasang: ${esc(update.current_version || state.data.build.version)}`,
-    `${update.published_at ? `<p class="field-help">Diterbitkan: ${esc(update.published_at)}</p>` : ""}<div class="release-notes" tabindex="0" aria-label="Catatan rilis lengkap">${esc(update.notes || "Catatan rilis belum tersedia.")}</div><div class="modal-footer"><button data-close>Tutup detail</button></div>`);
+  const items = updateChangelog(update);
+  const notes =
+    update.notes || items.map((item) => `- ${item}`).join("\n") ||
+    "Release notes are not available yet.";
+  modal(
+    `Release ${esc(update.version)}`,
+    `Installed version: ${esc(update.current_version || state.data.build.version)}`,
+    `${update.published_at ? `<p class="field-help">Published: ${esc(update.published_at)}</p>` : ""}<div class="release-notes" tabindex="0" aria-label="Full release notes">${esc(notes)}</div><div class="modal-footer"><button data-close>Close details</button></div>`,
+  );
 }
 
 function confirmUpdateInstall() {
-  if (!desktopUpdatesAllowed() || state.updateBusy || state.update?.status !== "ready" || !state.update.install_enabled) return;
+  if (
+    !updatesInstallable(state.update) ||
+    state.updateBusy ||
+    state.update?.status !== "ready"
+  )
+    return;
   if (state.dirty) {
-    modal("Simpan config sebelum memasang", "Perubahan config kamu belum disimpan.",
-      `<p>Simpan perubahan melalui Config Editor, lalu pilih Pasang lagi. Pemasangan dibatalkan sampai config tersimpan.</p><div class="modal-footer"><button data-close>Batal</button><button id="update-open-config" class="primary">Buka Config Editor</button></div>`);
+    modal(
+      "Save config before installing",
+      "Your config changes are not saved yet.",
+      `<p>Save your changes in Config Editor, then choose Install update again. Installation waits until config is saved.</p><div class="modal-footer"><button data-close>Cancel</button><button id="update-open-config" class="primary">Open Config Editor</button></div>`,
+    );
     $("#update-open-config").onclick = () => {
       closeModal();
       location.hash = "config";
     };
     return;
   }
-  modal("Pasang update sekarang?", `Versi ${esc(state.update.version)}`,
-    `<p>Pemasangan akan menghentikan semua skrip yang berjalan dan menutup aplikasi. Aplikasi akan terbuka kembali secara otomatis setelah update selesai.</p><p id="modal-error" class="form-error" role="alert"></p><div class="modal-footer"><button data-close>Batal</button><button id="update-confirm-install" class="primary">Hentikan skrip & pasang</button></div>`);
+  modal(
+    "Install update now?",
+    `Version ${esc(state.update.version)}`,
+    `<p>Installing stops all running scripts and closes the app. The app opens again automatically when the update finishes. Your config, profiles, and logs are kept.</p><p id="modal-error" class="form-error" role="alert"></p><div class="modal-footer"><button data-close>Cancel</button><button id="update-confirm-install" class="primary">Stop scripts and install</button></div>`,
+  );
   $("#update-confirm-install").onclick = async () => {
-    if (state.dirty || state.update?.status !== "ready" || !state.update.install_enabled) {
-      modalError("Status berubah. Tutup dialog, simpan config bila perlu, lalu coba lagi.");
+    if (
+      state.dirty ||
+      state.update?.status !== "ready" ||
+      !updatesInstallable(state.update)
+    ) {
+      modalError(
+        "Status changed. Close the dialog, save config if needed, then try again.",
+      );
       return;
     }
     const button = $("#update-confirm-install");
@@ -440,41 +770,34 @@ function confirmUpdateInstall() {
 }
 
 function bindUpdateSettings() {
-  $(".update-settings-actions").insertAdjacentHTML("afterbegin", '<button id="updates-action" class="primary">Unduh update</button>');
-  $("#updates-action").onclick = handleUpdateAction;
-  $("#updates-check").onclick = () => updateCommand("check_update");
-  $("#updates-show").onclick = openUpdateDetails;
-  $("#updates-disconnect").onclick = () => updateCommand("disconnect_updates");
-  $("#updates-connect-form").onsubmit = async (event) => {
-    event.preventDefault();
-    const input = $("#updates-token");
-    let token = input.value.trim();
-    input.value = "";
-    if (!desktopUpdatesAllowed() || state.updateBusy || !token) {
-      token = "";
-      return;
-    }
-    state.updateBusy = true;
-    setUpdateText("#updates-connect-error", "");
-    renderUpdate();
-    try {
-      const request = api("connect_updates", { token });
-      token = "";
-      acceptUpdate(await request);
-    } catch {
-      setUpdateText("#updates-connect-error", "GitHub tidak dapat dihubungkan. Periksa akses repositori, izin, dan masa berlaku PAT, lalu masukkan ulang.");
-    } finally {
-      token = "";
-      input.value = "";
-      state.updateBusy = false;
-      renderUpdate();
-    }
-  };
+  const auto = $("#updates-auto-check");
+  if (auto)
+    auto.onchange = async () => {
+      const desired = auto.checked;
+      if (state.update) state.update.auto_check = desired;
+      const ok = await updateCommand("set_update_auto_check", {
+        auto_check: desired,
+      });
+      if (!ok && state.update) {
+        state.update.auto_check = !desired;
+        renderUpdate();
+      }
+    };
+  const check = $("#updates-check");
+  if (check) check.onclick = () => updateCommand("check_update");
+  const show = $("#updates-show");
+  if (show) show.onclick = openUpdateDetails;
+  const action = $("#updates-action");
+  if (action) action.onclick = handleUpdateAction;
 }
 
 function handleUpdateAction() {
   if (state.update?.status === "ready") confirmUpdateInstall();
-  else updateCommand(state.update?.status === "error" ? "check_update" : "download_update");
+  else if (state.update?.status === "installing") return;
+  else
+    updateCommand(
+      state.update?.status === "error" ? "check_update" : "download_update",
+    );
 }
 
 function renderPage(animate = false) {
@@ -485,20 +808,23 @@ function renderPage(animate = false) {
     config: renderConfig,
     accounts: renderAccounts,
     settings: renderSettings,
-    console: () =>
-      heading(
-        "Live Console",
-        "Output proses yang sebenarnya, dengan filter skrip dan level log.",
-      ),
+    runner: renderRunner,
+    console: renderConsole,
   };
   $("#view").innerHTML = renderers[state.page]();
   if (state.page === "settings")
     $(".page-heading", $("#view")).insertAdjacentHTML("afterend", renderUpdateSettings());
   $("#view").classList.toggle("view-enter", animate);
-  $("#page-label").textContent = pageNames[state.page];
-  document.title = `${pageNames[state.page]} | gta-script-hub`;
+  const label =
+    state.page === "runner"
+      ? `Runner / ${scriptName(state.runnerId)}`
+      : pageNames[state.page];
+  $("#page-label").textContent = label;
+  document.title = `${label} | gta-script-hub`;
   $$("nav [data-page]").forEach((link) => {
-    const selected = link.dataset.page === state.page;
+    const selected =
+      link.dataset.page === state.page ||
+      (state.page === "runner" && link.dataset.page === "dashboard");
     link.classList.toggle("active", selected);
     if (selected) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -506,7 +832,6 @@ function renderPage(animate = false) {
     link.title = pageNames[link.dataset.page];
   });
   document.body.classList.toggle("console-page", state.page === "console");
-  $("#console-panel").hidden = !["dashboard", "console"].includes(state.page);
   bindPage();
   updateRuntime();
   renderUpdate();
@@ -551,6 +876,9 @@ function bindPage() {
   bindList();
   if (state.page === "config") bindConfig();
   if (state.page === "settings") bindUpdateSettings();
+  if (state.page === "runner") bindRunner();
+  if (state.page === "console") bindConsole();
+  syncSessionSlot();
   const motion = $("#motion-setting");
   if (motion)
     motion.onchange = () => {
@@ -558,6 +886,115 @@ function bindPage() {
       savePreference("motion", motion.checked ? "on" : "off");
     };
 }
+
+function bindRunner() {
+  const id = state.runnerId;
+  const mode = $("#runner-mode");
+  if (mode)
+    mode.onchange = () => {
+      state.modes[id] = mode.value;
+    };
+  $$("[data-runner-action]").forEach((button) => {
+    button.onclick = async () => {
+      const action = button.dataset.runnerAction;
+      if (mode) state.modes[id] = mode.value;
+      if (action === "pause" || action === "resume") {
+        const result = await perform(
+          action,
+          { script_id: id },
+          action === "pause" ? "Sesi dijeda." : "Sesi dilanjutkan.",
+        );
+        if (result !== null) renderPage();
+        return;
+      }
+      await runAction(action, id);
+      renderPage();
+    };
+  });
+  const sound = $("#runner-sound");
+  if (sound)
+    sound.onchange = () =>
+      savePreference("runner-sound", sound.checked ? "on" : "off");
+  const reload = $("#runner-reload");
+  if (reload)
+    reload.onclick = async () => {
+      reload.disabled = true;
+      try {
+        replaceBootstrap(await api("bootstrap"));
+        toast(`Config dan status ${scriptName(state.runnerId)} dimuat ulang.`);
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        reload.disabled = false;
+      }
+    };
+}
+
+function refreshRunnerLog() {
+  const output = $("#runner-log");
+  if (!output) return;
+  const nearBottom =
+    output.scrollHeight - output.scrollTop - output.clientHeight < 48;
+  output.innerHTML = runnerLogContent(state.runnerId);
+  if (nearBottom) output.scrollTop = output.scrollHeight;
+  const count = $(".runner-log-foot span");
+  if (count) count.textContent = `${runnerLogs(state.runnerId).length} baris`;
+}
+
+function bindConsole() {
+  fillLogFilters();
+  if (state.logFilter) {
+    $("#log-script").value = state.logFilter;
+    state.logFilter = null;
+  }
+  renderLogs();
+  if (state.expanded) $("#console-panel").classList.add("console-expanded");
+  $("#log-script").onchange = renderLogs;
+  $("#log-level").onchange = renderLogs;
+  $("#clear-logs").onclick = () => {
+    state.logs = [];
+    renderLogs();
+    toast("Tampilan log dibersihkan. Riwayat engine tetap bisa diekspor.");
+  };
+  $("#export-logs").onclick = async () => {
+    try {
+      const result = await api("export_logs", {
+        script_id: $("#log-script").value,
+      });
+      toast(`${result.count} baris diekspor ke ${result.path}`);
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+  $("#expand-console").onclick = () => {
+    state.expanded = !state.expanded;
+    $("#console-panel").classList.toggle("console-expanded", state.expanded);
+    $("#expand-console").setAttribute("aria-expanded", String(state.expanded));
+    $("#expand-console").setAttribute(
+      "aria-label",
+      state.expanded ? "Kecilkan console" : "Perbesar console",
+    );
+  };
+  $("#follow-logs").onclick = () => {
+    setFollow(!state.follow);
+    if (state.follow) renderLogs();
+  };
+  const output = $("#log-output");
+  output.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.deltaY < 0) setFollow(false);
+    },
+    { passive: true },
+  );
+  output.addEventListener("keydown", (event) => {
+    if (["PageUp", "ArrowUp", "Home"].includes(event.key)) setFollow(false);
+  });
+  output.addEventListener("pointerdown", () => {
+    if (output.scrollHeight > output.clientHeight) setFollow(false);
+  });
+}
+
 function refreshList() {
   if ($("#script-grid")) $("#script-grid").innerHTML = gridContent();
   if ($("#library-list")) $("#library-list").innerHTML = libraryContent();
@@ -653,12 +1090,16 @@ async function runAction(action, id) {
 }
 
 function updateRuntime() {
-  const active = Object.values(state.states).filter((s) =>
-    activeStates.has(s.status),
-  ).length;
+  const active = activeEntries().length;
   const total = $("#active-total");
   if (total) total.textContent = active;
-  $("#console-indicator").textContent = active ? `${active} ACTIVE` : "READY";
+  const lock = $("#lock-count");
+  if (lock) lock.textContent = active ? 1 : 0;
+  const lockPill = $("#lock-pill");
+  if (lockPill) lockPill.dataset.state = active ? "locked" : "free";
+  const indicator = $("#console-indicator");
+  if (indicator)
+    indicator.textContent = active ? `${active} ACTIVE` : "READY";
   $$("[data-script-status]").forEach((node) => {
     const status = statusOf(node.dataset.scriptStatus);
     node.dataset.status = status;
@@ -680,6 +1121,25 @@ function updateRuntime() {
     button.disabled = status === "stopping";
   });
   $$("[data-stop-all]").forEach((button) => (button.disabled = !active));
+  syncSessionSlot();
+  updateRunnerControls();
+}
+
+function updateRunnerControls() {
+  if (state.page !== "runner" || !state.runnerId) return;
+  const status = statusOf(state.runnerId),
+    active = activeStates.has(status);
+  $$("[data-runner-action]").forEach((button) => {
+    const action = button.dataset.runnerAction;
+    button.disabled =
+      action === "start"
+        ? active
+        : action === "pause"
+          ? status !== "running"
+          : action === "resume"
+            ? status !== "paused"
+            : !active;
+  });
 }
 
 function validateConfig(config) {
@@ -728,11 +1188,28 @@ function validateConfig(config) {
 
 const fishingLabels = {
   key_hold_ms: "Lama menahan tombol (ms)",
+  key_gap_ms: "Jeda antar tombol (ms)",
+  mouse_move_settle_ms: "Jeda setelah gerak mouse (ms)",
   open_attempts: "Percobaan membuka inventory",
   open_timeout_ms: "Timeout membuka inventory (ms)",
   reset_delay_ms: "Jeda reset chat (ms)",
   bait_click_delay_ms: "Jeda setelah klik umpan (ms)",
   use_retry_ms: "Jeda retry Gunakan (ms)",
+  inv_settle_ms: "Settle panel inventory (ms)",
+  inv_ready_frames: "Frame stabil inventory",
+  worm_select_retries: "Retry pilih umpan",
+  worm_click_hold_ms: "Hold klik umpan (ms)",
+  worm_verify_timeout_ms: "Timeout verifikasi umpan (ms)",
+  use_verify_timeout_ms: "Timeout verifikasi Gunakan (ms)",
+  phase_stuck_timeout_ms: "Timeout fase macet (ms)",
+  window_grace_ms: "Toleransi fokus hilang (ms)",
+  post_fish_settle_ms: "Settle prompt pasca-mancing (ms)",
+  post_fish_hold_ms: "Hold ALT/N/Y (ms)",
+  post_fish_gap_ms: "Jeda ALT→N→Y (ms)",
+  post_fish_verify_ms: "Verifikasi prompt (ms)",
+  post_fish_attempts: "Retry ALT/N/Y",
+  post_fish_timeout_ms: "Timeout prompt pasca-mancing (ms)",
+  reset_stable_ms: "Stabil sebelum recast (ms)",
   retry_same_key_ms: "Jeda ulang tombol mini-game (ms)",
   bite_end_gap_ms: "Jeda akhir gigitan (ms)",
   pending_timeout_ms: "Timeout menunggu bar (ms)",
@@ -778,7 +1255,7 @@ function fishingFields(config) {
       JSON.stringify(cfg.calibration_profiles),
     ],
   ];
-  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label></details>`;
+  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div><div class="field"><label for="af-input_mode">Metode keystroke</label><select id="af-input_mode" name="af_input_mode" required><option value="scan" ${cfg.input_mode === "scan" ? "selected" : ""}>Scan code (DirectInput)</option><option value="vk" ${cfg.input_mode === "vk" ? "selected" : ""}>Virtual key (lama)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label><label class="checkbox-field"><input type="checkbox" name="af_post_fish_enabled" ${cfg.post_fish_enabled ? "checked" : ""}>Kirim ALT → N → Y setelah memancing</label></details>`;
 }
 
 function validateFishing(cfg) {
@@ -795,11 +1272,13 @@ function validateFishing(cfg) {
       throw new Error(
         `autofish.${key}: isi bilangan bulat ${min} sampai ${max}.`,
       );
-  for (const key of ["cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay"])
+  for (const key of ["cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay", "post_fish_enabled"])
     if (typeof cfg[key] !== "boolean")
       throw new Error(`autofish.${key} harus boolean.`);
   if (!["auto", "on", "off"].includes(cfg.widescreen))
     throw new Error("autofish.widescreen harus auto, on, atau off.");
+  if (!["scan", "vk"].includes(cfg.input_mode))
+    throw new Error("autofish.input_mode harus scan atau vk.");
   if (
     !cfg.calibration_profiles ||
     typeof cfg.calibration_profiles !== "object" ||
@@ -1121,16 +1600,17 @@ function openDetails(id) {
   modal(
     esc(script.name),
     esc(script.description),
-    `<div class="field"><label for="script-mode">Mode eksekusi</label><select id="script-mode">${script.modes.map((m) => `<option value="${esc(m.id)}" ${(state.modes[id] || script.modes[0].id) === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div><dl class="info-list"><dt>Status</dt><dd>${badge(id)}</dd><dt>Entry</dt><dd><code>${esc(path)}</code></dd><dt>Worker PID</dt><dd>${run?.pid || "Belum aktif"}</dd><dt>Retries</dt><dd>${run?.retries || 0}</dd><dt>Mode runtime</dt><dd>${runtimeDescription}</dd></dl><p class="field-help">Mode dipakai pada Run atau Restart berikutnya. Preset timing diatur melalui Config Editor.</p><div class="modal-footer"><button id="details-logs">${icon("terminal")} Lihat log</button><button id="details-run" class="primary">${icon("play")} Run / Restart</button></div>`,
+    `<div class="field"><label for="script-mode">Mode eksekusi</label><select id="script-mode">${script.modes.map((m) => `<option value="${esc(m.id)}" ${(state.modes[id] || script.modes[0].id) === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div><dl class="info-list"><dt>Status</dt><dd>${badge(id)}</dd><dt>Entry</dt><dd><code>${esc(path)}</code></dd><dt>Worker PID</dt><dd>${run?.pid || "Belum aktif"}</dd><dt>Retries</dt><dd>${run?.retries || 0}</dd><dt>Mode runtime</dt><dd>${runtimeDescription}</dd></dl><p class="field-help">Mode dipakai pada Run atau Restart berikutnya. Preset timing diatur melalui Config Editor.</p><div class="modal-footer"><a class="button-link" id="details-runner" href="#runner/${esc(id)}">${icon("terminal")} Buka Runner</a><button id="details-logs">${icon("file")} Lihat log</button><button id="details-run" class="primary">${icon("play")} Run / Restart</button></div>`,
   );
   $("#script-mode").onchange = (event) => {
     state.modes[id] = event.target.value;
   };
+  $("#details-runner").onclick = () => closeModal();
   $("#details-logs").onclick = () => {
     closeModal();
-    location.hash = "console";
-    $("#log-script").value = id;
-    renderLogs();
+    state.logFilter = id;
+    if (location.hash === "#console") renderPage();
+    else location.hash = "console";
   };
   $("#details-run").onclick = async () => {
     state.modes[id] = $("#script-mode").value;
@@ -1140,24 +1620,21 @@ function openDetails(id) {
 }
 
 function renderLogs() {
-  const output = $("#log-output"),
-    position = output.scrollTop;
-  const script = $("#log-script").value,
+  const output = $("#log-output");
+  if (!output) return;
+  const position = output.scrollTop,
+    script = $("#log-script").value,
     level = $("#log-level").value;
   const logs = state.logs.filter(
     (row) =>
       (!script || row.script_id === script) && (!level || row.level === level),
   );
   output.innerHTML = logs.length
-    ? logs
-        .map(
-          (row) =>
-            `<div class="log-row" data-level="${esc(row.level)}"><span class="log-time">${new Date(row.time * 1000).toLocaleTimeString("id-ID", { hour12: false }).replaceAll(".", ":")}</span><span class="log-level">[${esc(row.level)}]</span><span class="log-script" title="${esc(scriptName(row.script_id))}">${esc(row.script_id)}</span><span class="log-message">${esc(row.message)}</span></div>`,
-        )
-        .join("")
+    ? logRows(logs)
     : `<p class="console-empty">${script || level ? "Tidak ada log yang cocok. Ubah filter untuk melihat output lain." : "Belum ada output. Jalankan satu skrip untuk mulai memantau log."}</p>`;
-  $("#log-count").textContent =
-    `${logs.length} baris${state.logs.length >= 500 ? " terbaru" : ""}`;
+  const count = $("#log-count");
+  if (count)
+    count.textContent = `${logs.length} baris${state.logs.length >= 500 ? " terbaru" : ""}`;
   if (state.follow)
     output.scrollTo({
       top: output.scrollHeight,
@@ -1171,25 +1648,53 @@ function renderLogs() {
 }
 function setFollow(value) {
   state.follow = value;
-  $("#follow-logs").setAttribute("aria-pressed", String(value));
-  $("#follow-logs span:last-child").textContent = value
+  const button = $("#follow-logs");
+  if (!button) return;
+  button.setAttribute("aria-pressed", String(value));
+  $("span:last-child", button).textContent = value
     ? "Auto-scroll aktif"
     : "Auto-scroll dijeda";
 }
+
+function playNotice() {
+  if (getPreference("runner-sound") !== "on") return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const tone = ctx.createOscillator(),
+      gain = ctx.createGain();
+    tone.type = "sine";
+    tone.frequency.value = 660;
+    gain.gain.setValueAtTime(0.045, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
+    tone.connect(gain);
+    gain.connect(ctx.destination);
+    tone.start();
+    tone.stop(ctx.currentTime + 0.3);
+    tone.onended = () => ctx.close();
+  } catch {
+    /* audio tidak tersedia */
+  }
+}
+
 function applySnapshot(data) {
   if (data.update) acceptUpdate(data.update);
   const previous = state.states;
   state.states = data.states;
   for (const [id, run] of Object.entries(data.states))
     if (run.status === "error" && previous[id]?.status !== "error")
-      toast(
-        `${scriptName(id)} berhenti dengan error. Lihat Live Console.`,
-        true,
-      );
+      toast(`${scriptName(id)} berhenti dengan error. Buka log sesi.`, true);
+  const ended = Object.entries(previous).some(
+    ([id, run]) =>
+      activeStates.has(run.status) &&
+      !activeStates.has(state.states[id]?.status || "idle"),
+  );
+  if (ended) playNotice();
   const rows = data.logs.filter((row) => row.seq > state.sequence);
   if (rows.length) {
     state.logs = [...state.logs, ...rows].slice(-500);
     renderLogs();
+    refreshRunnerLog();
   }
   state.sequence = data.sequence;
   updateMetrics(data.metrics);
@@ -1255,8 +1760,14 @@ function getPreference(key) {
   }
 }
 function navigate() {
-  const page = location.hash.slice(1) || "dashboard";
-  state.page = page in pageNames ? page : "dashboard";
+  const [page, arg] = (location.hash.slice(1) || "dashboard").split("/");
+  if (page === "runner" && arg) {
+    state.page = "runner";
+    state.runnerId = arg;
+  } else {
+    state.page = page in pageNames && page !== "runner" ? page : "dashboard";
+    state.runnerId = null;
+  }
   document.body.classList.remove("nav-open");
   $("#mobile-menu").setAttribute("aria-expanded", "false");
   renderPage(true);
@@ -1280,6 +1791,14 @@ async function boot() {
   $("#update-details").onclick = openUpdateDetails;
   $("#update-later").onclick = async () => {
     if (await updateCommand("dismiss_update"))
+      focusUpdateFallback();
+  };
+  $("#update-close").onclick = async () => {
+    if (await updateCommand("dismiss_update"))
+      focusUpdateFallback();
+  };
+  $("#update-skip").onclick = async () => {
+    if (await updateCommand("skip_update"))
       focusUpdateFallback();
   };
   $("#update-action").onclick = handleUpdateAction;
@@ -1356,50 +1875,6 @@ async function boot() {
       document.body.classList.remove("nav-open");
       $("#mobile-menu").setAttribute("aria-expanded", "false");
     }
-  });
-  $("#log-script").onchange = renderLogs;
-  $("#log-level").onchange = renderLogs;
-  $("#clear-logs").onclick = () => {
-    state.logs = [];
-    renderLogs();
-    toast("Tampilan log dibersihkan. Riwayat engine tetap bisa diekspor.");
-  };
-  $("#export-logs").onclick = async () => {
-    try {
-      const result = await api("export_logs", {
-        script_id: $("#log-script").value,
-      });
-      toast(`${result.count} baris diekspor ke ${result.path}`);
-    } catch (error) {
-      toast(error.message, true);
-    }
-  };
-  $("#expand-console").onclick = () => {
-    state.expanded = !state.expanded;
-    $("#console-panel").classList.toggle("console-expanded", state.expanded);
-    $("#expand-console").setAttribute("aria-expanded", String(state.expanded));
-    $("#expand-console").setAttribute(
-      "aria-label",
-      state.expanded ? "Kecilkan console" : "Perbesar console",
-    );
-  };
-  $("#follow-logs").onclick = () => {
-    setFollow(!state.follow);
-    if (state.follow) renderLogs();
-  };
-  const output = $("#log-output");
-  output.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.deltaY < 0) setFollow(false);
-    },
-    { passive: true },
-  );
-  output.addEventListener("keydown", (event) => {
-    if (["PageUp", "ArrowUp", "Home"].includes(event.key)) setFollow(false);
-  });
-  output.addEventListener("pointerdown", () => {
-    if (output.scrollHeight > output.clientHeight) setFollow(false);
   });
   $("#reconnect").onclick = () => (state.data ? pollOnce() : loadBootstrap());
   window.addEventListener("hashchange", navigate);

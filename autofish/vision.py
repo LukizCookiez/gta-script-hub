@@ -87,6 +87,35 @@ def scaled_variants(base: np.ndarray, sx: float, sy: float, factors=SCALES):
     return out
 
 
+def variants_for(base: np.ndarray, scales, factors=SCALES):
+    """Varian template untuk beberapa pasangan skala ``(sx, sy)``.
+
+    Skala seragam (tinggi) menjadi dasar; kandidat tambahan menangani HUD
+    widescreen yang direntangkan horizontal. Ukuran duplikat dibuang agar
+    pencocokan tetap cepat.
+    """
+    bh, bw = base.shape[:2]
+    pairs = list(scales) if scales else [(1.0, 1.0)]
+    out = []
+    seen = set()
+    for sx, sy in pairs:
+        for factor in factors:
+            tw = max(4, int(round(bw * float(sx) * factor)))
+            th = max(4, int(round(bh * float(sy) * factor)))
+            key = (tw, th)
+            if key in seen:
+                continue
+            seen.add(key)
+            if abs(tw - bw) <= 1 and abs(th - bh) <= 1:
+                template = np.ascontiguousarray(base)
+            else:
+                interp = cv2.INTER_AREA if (tw < bw or th < bh) else cv2.INTER_LINEAR
+                template = cv2.resize(base, (tw, th), interpolation=interp)
+            total_x = tw / float(max(1, bw))
+            out.append((np.ascontiguousarray(template), total_x, tw, th))
+    return out
+
+
 def match_variants(rel_roi: np.ndarray, variants):
     """Cari template terbaik di ROI. Return (skor, x_lokal, y_lokal, faktor, w, h) atau None."""
     rh, rw = rel_roi.shape[:2]
@@ -262,6 +291,124 @@ def detect_inventory_layout(gray: np.ndarray) -> InventoryLayout | None:
         if best_without_buttons is None:
             best_without_buttons = layout
     return best_without_buttons if best_without_buttons and best_without_buttons.is_valid() else None
+
+
+def _clip_box(box, W: int, H: int):
+    x, y, w, h = (int(v) for v in box)
+    x0 = max(0, min(W, x))
+    y0 = max(0, min(H, y))
+    x1 = max(x0 + 1, min(W, x + max(1, w)))
+    y1 = max(y0 + 1, min(H, y + max(1, h)))
+    return x0, y0, x1, y1
+
+
+def cell_ring_score(gray: np.ndarray, cell, ring_fraction: float = 0.14):
+    """Selisih kecerahan cincin border sel vs bagian dalamnya.
+
+    Slot terpilih di SA-MP diberi border terang; nilainya positif dan jauh di
+    atas median sel lain. Return None jika sel terlalu kecil.
+    """
+    H, W = gray.shape[:2]
+    x, y, w, h = (int(v) for v in cell)
+    x0, y0, x1, y1 = _clip_box((x, y, w, h), W, H)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    pad = max(2, int(round(min(x1 - x0, y1 - y0) * ring_fraction)))
+    inner = gray[y0 + pad : y1 - pad, x0 + pad : x1 - pad]
+    if inner.size < 16:
+        return None
+    outer_mean = float(gray[y0:y1, x0:x1].mean())
+    inner_mean = float(inner.mean())
+    return outer_mean - inner_mean
+
+
+def detect_highlighted_cell(gray: np.ndarray, layout: InventoryLayout):
+    """Indeks sel yang paling mungkin ter-highlight beserta margin skornya."""
+    if layout is None or len(layout.cells) < 2:
+        return None, 0.0
+    scores = []
+    for index, cell in enumerate(layout.cells):
+        score = cell_ring_score(gray, cell)
+        if score is None:
+            continue
+        scores.append((score, index))
+    if len(scores) < 2:
+        return None, 0.0
+    scores.sort(reverse=True)
+    best_score, best_index = scores[0]
+    median = float(np.median([s for s, _ in scores]))
+    return best_index, float(best_score - median)
+
+
+def action_panel_visible(layout: InventoryLayout, min_buttons: int = 2) -> bool:
+    """Panel kanan (Jumlah/Gunakan/Berikan/Tutup) terlihat."""
+    return layout is not None and len(layout.buttons) >= max(1, min_buttons)
+
+
+def button_row_center(layout: InventoryLayout, row: int):
+    """Pusat tombol aksi ke-``row`` (0 = paling atas)."""
+    if layout is None or not layout.buttons:
+        return None
+    buttons = sorted(layout.buttons, key=lambda box: box[1])
+    if not 0 <= row < len(buttons):
+        return None
+    x, y, w, h = buttons[row]
+    return (x + w // 2, y + h // 2)
+
+
+def prompt_ink(gray: np.ndarray, box, threshold: int = 160) -> float:
+    """Fraksi piksel terang di dalam kotak prompt/dialog (indikasi ada teks)."""
+    H, W = gray.shape[:2]
+    x0, y0, x1, y1 = _clip_box(box, W, H)
+    region = gray[y0:y1, x0:x1]
+    if region.size == 0:
+        return 0.0
+    return float((region >= threshold).mean())
+
+
+def detect_chat_box(gray: np.ndarray) -> bool:
+    """Deteksi kotak chat SA-MP secara struktural (band gelap diapit border)."""
+    if gray.ndim != 2 or gray.size == 0:
+        return False
+    H, W = gray.shape[:2]
+    x0, x1 = 0, max(8, int(0.42 * W))
+    y0, y1 = int(0.70 * H), H
+    band = gray[y0:y1, x0:x1]
+    if band.size == 0:
+        return False
+    dark = (band < 55).mean(axis=1)
+    best_start = None
+    best_len = 0
+    start = None
+    for index, fraction in enumerate(dark):
+        if fraction >= 0.75 and start is None:
+            start = index
+        elif fraction < 0.75 and start is not None:
+            if index - start > best_len:
+                best_len = index - start
+                best_start = start
+            start = None
+    if start is not None and len(dark) - start > best_len:
+        best_len = len(dark) - start
+        best_start = start
+    min_len = max(4, int(0.012 * H))
+    max_len = max(min_len + 1, int(0.22 * H))
+    if best_start is None or not min_len <= best_len <= max_len:
+        return False
+    top = y0 + best_start - 1
+    bottom = y0 + best_start + best_len
+    row_w = max(8, int(0.30 * W))
+    if 0 <= top < H:
+        if float(gray[top, :row_w].mean()) < 95:
+            return False
+    else:
+        return False
+    if bottom < H:
+        if float(gray[bottom, :row_w].mean()) < 95:
+            return False
+    else:
+        return False
+    return True
 
 
 def match_in_cells(

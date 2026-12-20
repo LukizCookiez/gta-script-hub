@@ -1,6 +1,39 @@
 # Changelog
 
-## v1.2.0: Auto Fishing kompatibel resolusi dan widescreen
+Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
+
+## v1.3.0: Update otomatis publik, Runner per skrip, dan Auto Fishing stabil
+
+### Update otomatis publik dan notifikasi rilis
+
+- Pemeriksaan update kini memakai GitHub Releases publik (`/releases/latest` dan aset rilis) tanpa token atau PAT. UI tidak lagi meminta kredensial GitHub; unduhan installer diverifikasi SHA-256 sebelum dipasang.
+- `release.yml` pada tag `v*.*.*` membangkitkan `SHA256SUMS`, `SHA256SUMS.txt`, dan `update-manifest.json` (versi, `required`, `release_notes`, `download_url`, `sha256`, `published_at`) dari changelog, memverifikasinya, lalu mengunggahnya bersama installer dan `build-info.json` ke Release publik.
+- Kartu notifikasi sudut kanan bawah memakai palet emerald/slate dengan ikon aplikasi, judul `GTA Script Hub <versi> is available`, tombol tutup, badge rose `Required update`, maksimal 6 poin changelog lalu `... and N more`, catatan bahwa config/profil/log tetap aman, tombol `Update`, `Later`, `Skip this version` (disembunyikan untuk update wajib), progres unduhan, dan status `Installing...`.
+- Preferensi update disimpan di `update-preferences.json` pada folder data pengguna: `skipped_version`, `last_check_at`, dan `auto_check`. Versi yang di-skip tetap ditawarkan bila rilis berikutnya bertanda wajib.
+- Settings / Build menyediakan **Check for updates** dan sakelar pemeriksaan otomatis (saat startup dan tiap 6 jam). Mode uji `--mock-update` atau environment `GTA_SCRIPT_HUB_MOCK_UPDATE=1` (plus `--mock-update-required` / `GTA_SCRIPT_HUB_MOCK_UPDATE_REQUIRED=1`) menampilkan alur update tanpa mengunduh atau memasang file.
+- Tes baru mencakup perbandingan semver termasuk pre-release (`-beta.2`) dan build metadata, verifikasi SHA-256, skip dan update wajib, parsing manifest dan penolakan manifest yang diubah, persistensi preferensi, mode mock, serta alur UI kartu dan Settings.
+- Versi v1.0.0, v1.1.0, dan v1.2.0 kini dilabeli beta di changelog dan dokumentasi rilis. Prosedur untuk menandai Release lama sebagai pre-release di GitHub dicatat di [docs/RELEASING.md](docs/RELEASING.md).
+
+### Dashboard modular dan Runner per skrip
+
+- Dashboard kini memakai header status ringkas: indikator kunci sesi **0 / 1 Skrip Aktif (Mode Satu Skrip)**, target `gta_sa.exe`, profil, build, serta banner sesi aktif dengan aksi Buka Runner dan Stop. Panel **Live Console** beserta bar filter, tombol export/clear/expand, dan baris "0 baris | stdout + stderr" dihapus dari tampilan awal Dashboard.
+- Grid kartu skrip dirombak: kategori, nama, path `.py`, badge Berhenti/Berjalan/Jeda, ringkasan, jumlah mode, auto-restart per profil, dan aksi Run/Stop/Restart/Detail plus tautan **Buka Runner**. Slot "Tambahkan skrip kamu" tetap menyatu di grid.
+- Halaman **Runner** baru per skrip (`#runner/<id>`): pemilih mode, tombol Mulai/Stop/Jeda/Lanjutkan/Ulangi, auto-restart per profil, opsi suara notifikasi, muat ulang config, ringkasan sesi (PID/mode/mulai/retry/exit), dan log khusus skrip tersebut. Backend mendapat operasi `pause`/`resume` berbasis suspend proses (psutil) dengan status `paused`.
+- Live Console dipindah ke halaman terpisah dan tetap mempertahankan filter skrip/level, export, clear, expand, serta auto-scroll. Footer Dashboard hanya memuat info ringkas (config, build, jumlah aktif).
+- Aksen amber/gold dari prototipe diselaraskan ke palet emerald/slate repo; status Berjalan/Jeda memakai emerald, amber dibatasi untuk favorit. Layout responsif diuji untuk desktop, 1.024×768, dan 1.280×720.
+- Tes UI diperbarui (Dashboard tanpa Live Console, kunci satu skrip, pause/resume Runner) dan tes baru `tests/test_script_pause.py` untuk siklus pause/resume proses.
+
+### Auto Fishing stabil di inventory dan input pasca-mancing
+
+- Memperbaiki klik **Cacing** yang terlalu cepat: panel inventaris kini menunggu settle (`inv_settle_ms`) dan beberapa frame stabil (`inv_ready_frames`) sebelum klik, lalu fase `SELECT_WORM`/`VERIFY_WORM` memverifikasi border seleksi dan panel aksi kanan sebelum menekan **Gunakan**. Bila highlight tidak muncul, umpan diklik ulang sampai `worm_select_retries`; bila panel tetap terbuka setelah Gunakan, umpan dipilih ulang dan diklik lagi.
+- Memperbaiki input **[ALT] -> [N] -> [Y]** yang sering tidak terbaca: keystroke memakai scan code `SendInput` (kompatibel DirectInput/GTA SA), dengan hold (`post_fish_hold_ms`) dan jeda (`post_fish_gap_ms`) yang dapat diatur, deteksi prompt sebelum mengirim, verifikasi perubahan prompt setelah tiap tombol, dan retry sampai `post_fish_attempts`. Urutan dilewati bila prompt tidak ada.
+- State machine eksplisit diperluas: `WAIT_INV_READY`, `VERIFY_WORM`, `VERIFY_USE`, `POST_FISH_ALT/N/Y`, dan `VERIFY_RESET`, lengkap dengan timeout fase, toleransi kehilangan fokus jendela, dan diagnostik transisi JSON.
+- Skala template HUD kini seragam mengikuti tinggi layar dengan kandidat rentang horizontal untuk widescreen, sehingga 1024x768, 1280x720, 1366x768, 1600x900, 1920x1080, dan ultrawide memakai template yang tidak gepeng. ROI punya kandidat per bucket aspek dan band prompt baru.
+- DPI awareness Per-Monitor V2 aktif sejak modul input diimpor (bukan hanya saat loop berjalan), dan ukuran client window dibaca ulang tiap tick.
+- Config Editor / `data/autofish-config.json` mendapat field baru: `input_mode` (`scan`/`vk`), `post_fish_enabled`, serta parameter timing settle, hold, gap, retry, dan verifikasi.
+- Tes baru: `tests/autofish/test_coordinates.py` (konversi koordinat termasuk 1024x768, ROI per aspek, scan code ALT, urutan tombol) dan `tests/autofish/test_inventory_flow.py` (settle, verifikasi seleksi, retry Gunakan, urutan ALT/N/Y). Panduan dan checklist diperbarui di `docs/RESOLUTION_COMPATIBILITY.md`.
+
+## v1.2.0 (beta): Auto Fishing kompatibel resolusi dan widescreen
 
 - Auto Fishing tidak lagi bergantung pada satu resolusi atau DPI: DPI awareness per-monitor-v2, klik dinormalisasi ke virtual desktop, geometri relatif, deteksi struktur inventaris dan tombol, serta profil kalibrasi per resolusi/aspect ratio/mode widescreen dengan fallback berlapis.
 - Kalibrasi baru melalui `scripts/auto_fish.py --calibrate [--widescreen auto|on|off]`; profil disimpan di `calibration_profiles` dan overlay debug PNG dapat ditulis untuk pemeriksaan.
@@ -9,7 +42,7 @@
 - Panduan kompatibilitas dan checklist uji manual tersedia di `docs/RESOLUTION_COMPATIBILITY.md`.
 - Installer Windows `GTA-Script-Hub-Setup-1.2.0.exe` dan aset rilis tetap memerlukan WebView2 (bootstrapper memerlukan internet bila runtime belum tersedia), belum ditandatangani sertifikat code-signing, dan dapat memunculkan peringatan SmartScreen. Data pengguna tetap disimpan di `%APPDATA%\gta-script-hub`. Pengujian manual di laptop pengguna dan VMware nyata belum dinyatakan lulus; checklist tersedia di `docs/RESOLUTION_COMPATIBILITY.md` dan `docs/CLIENT_TESTING.md`.
 
-## v1.1.0: Command Hub dan rilis publik
+## v1.1.0 (beta): Command Hub dan rilis publik
 
 - Identitas Command Hub baru: logo dan ikon aplikasi untuk UI, executable, dan installer, serta sapaan sidebar `COMMAND HUB / SAMP`.
 - Sakelar Auto-restart per skrip di Dashboard yang disimpan per profil (`script_auto_restart`) dan divalidasi di backend/frontend. Nilai default tetap diatur di Config Editor; perubahan berlaku pada Run/Restart berikutnya, sedangkan Stop manual dan selesai normal tidak memicu retry.
@@ -19,7 +52,7 @@
 - Repository kini publik. Installer dan aset rilis dapat diunduh tanpa login GitHub. Updater dalam aplikasi tetap memakai fine-grained GitHub PAT dengan izin **Contents: Read-only** yang dihubungkan sekali di Settings dan disimpan dengan Windows DPAPI.
 - Build belum ditandatangani sertifikat code-signing. Pengujian di laptop pengguna, upgrade lintas versi, dan jalur signing dengan sertifikat nyata belum diuji.
 
-## v1.0.0: Rilis awal
+## v1.0.0 (beta): Rilis awal
 
 Installer Windows pertama untuk uji di laptop dan komputer client. Hasil pengujian laptop dicatat terpisah.
 

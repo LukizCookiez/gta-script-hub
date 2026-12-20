@@ -36,13 +36,22 @@ def run(
     log=None,
     calibrate: bool = False,
     widescreen=None,
+    input_mode=None,
+    debug_overlay: bool = False,
 ) -> int:
+    from . import winput
+
+    winput.enable_dpi_awareness()
     from launcher.config_store import ConfigStore
 
     log = log or (lambda message: print(message, flush=True))
     if not config_path.is_file():
         raise FileNotFoundError("Snapshot config worker tidak ditemukan.")
     config = fishing_config(ConfigStore(config_path).load())
+    if input_mode:
+        config["input_mode"] = input_mode
+    if debug_overlay:
+        config["debug_overlay"] = True
     stop = StopFileEvent(stop_path)
     log(f"[INFO] Config dimuat dari snapshot: {config_path}")
     log(
@@ -107,6 +116,17 @@ def main() -> int:
         default=None,
         help="Paksa status widescreen saat kalibrasi (default: ikuti config).",
     )
+    parser.add_argument(
+        "--input-mode",
+        choices=("scan", "vk"),
+        default=None,
+        help="Metode keystroke: scan (DirectInput, default) atau vk.",
+    )
+    parser.add_argument(
+        "--debug-overlay",
+        action="store_true",
+        help="Simpan overlay ROI/anchor dan log transisi state ke JSON.",
+    )
     args = parser.parse_args()
     if not args.calibrate and args.stop_file is None:
         parser.error("--stop-file wajib diisi kecuali dengan --calibrate")
@@ -122,4 +142,6 @@ def main() -> int:
         args.mode,
         calibrate=args.calibrate,
         widescreen=args.widescreen,
+        input_mode=args.input_mode,
+        debug_overlay=args.debug_overlay,
     )

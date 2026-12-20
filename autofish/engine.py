@@ -134,6 +134,7 @@ async def _run_live_loop(
     if sink is not None:
         bot.debug_sink = sink
     pacer = _pacer_for(cfg)
+    input_mode = winput.set_input_mode(cfg.get("input_mode", "scan"))
     toggle_name = cfg.get("hotkey_toggle", "F8")
     quit_name = cfg.get("hotkey_quit", "F10")
     try:
@@ -155,6 +156,9 @@ async def _run_live_loop(
         % ("mini-game saja" if mode == "minigame" else "memancing lengkap")
     )
     log(" Target: %s | pool tombol: %s" % (", ".join(targets), ", ".join(bot.key_pool)))
+    log(" Input: %s (hold %.0f ms, jeda %.0f ms)" % (
+        input_mode, bot.key_hold * 1000.0, bot.key_gap * 1000.0
+    ))
     log(" %s = mulai/jeda | %s = keluar | Ctrl+C = keluar" % (toggle_name, quit_name))
     if no_cast:
         log(" Mode tanpa buka tas: hanya mini-game (casting manual)")
@@ -166,6 +170,7 @@ async def _run_live_loop(
     cancelled = False
     paused = False
     tick_errors = 0
+    last_size = None
 
     while not bot.stopped:
         if stop_event.is_set():
@@ -209,6 +214,7 @@ async def _run_live_loop(
         if not paused:
             rect = winput.foreground_game_rect(targets)
             if rect is None:
+                bot.handle_focus_loss(time.monotonic())
                 if not focus_warned:
                     log(
                         _stamp(
@@ -221,11 +227,27 @@ async def _run_live_loop(
                 await asyncio.sleep(0.1)
                 continue
             focus_warned = False
+            bot.handle_focus_regained(time.monotonic())
             try:
                 work_started = time.monotonic()
                 frame = src.grab_frame(rect)
                 bot.client_origin = (rect[0], rect[1])
                 await bot.tick(time.monotonic(), frame)
+                if last_size != (rect[2], rect[3]):
+                    last_size = (rect[2], rect[3])
+                    log(
+                        _stamp(
+                            "Client %dx%d (%s, ws=%s, skala %.3f/%.3f)"
+                            % (
+                                rect[2],
+                                rect[3],
+                                bot.metrics.get("bucket", bot.aspect_bucket),
+                                bot.metrics.get("widescreen", "-"),
+                                bot.sx,
+                                bot.sy,
+                            )
+                        )
+                    )
                 work = max(0.0, time.monotonic() - work_started)
                 if pacer is not None:
                     pacer.observe(work)
@@ -245,6 +267,11 @@ async def _run_live_loop(
         await asyncio.sleep(pacer.delay(work) if pacer is not None else 0.004)
 
     pump(bot, None, paused, force=True)
+    if _overlay_enabled(cfg):
+        try:
+            log(_stamp("Transisi state: %s" % bot.save_diagnostics()))
+        except Exception as exc:
+            log(_stamp("Gagal simpan transisi: %r" % exc))
     if cfg.get("beep_on_stop", True):
         winput.beep(440, 350)
     log(
@@ -283,6 +310,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
     sink = _make_debug_sink(cfg, log)
     if sink is not None:
         bot.debug_sink = sink
+    winput.set_input_mode(cfg.get("input_mode", "scan"))
     pacer = _pacer_for(cfg)
     targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
     timeout = cfg.get("inventory_timeout_ms", 20000) / 1000.0
@@ -323,6 +351,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             break
         rect = winput.foreground_game_rect(targets)
         if rect is None:
+            bot.handle_focus_loss(time.monotonic())
             if not focus_warned:
                 log(
                     _stamp(
@@ -335,6 +364,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             await asyncio.sleep(0.1)
             continue
         focus_warned = False
+        bot.handle_focus_regained(time.monotonic())
         work = 0.0
         try:
             work_started = time.monotonic()
@@ -362,6 +392,11 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             break
         await asyncio.sleep(pacer.delay(work) if pacer is not None else 0.004)
 
+    if _overlay_enabled(cfg):
+        try:
+            log(_stamp("Transisi state: %s" % bot.save_diagnostics()))
+        except Exception as exc:
+            log(_stamp("Gagal simpan transisi: %r" % exc))
     if ok:
         log(_stamp("Selesai: " + reason))
     else:

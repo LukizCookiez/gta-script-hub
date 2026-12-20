@@ -47,19 +47,20 @@ Lakukan hanya pada lingkungan game yang mengizinkan penggunaan skrip. Pilih mode
 
 ## Pembaruan online dan offline
 
-Repository dan aset rilis kini publik, sehingga installer manual dapat diunduh tanpa login GitHub. Updater dalam aplikasi tetap memerlukan koneksi PAT: hubungkan laptop sekali dari aplikasi desktop. Buat fine-grained PAT di Settings GitHub, Developer settings, Personal access tokens, Fine-grained tokens. Pilih resource owner `LukizCookiez`, **Only select repositories** untuk `gta-script-hub`, dan **Contents: Read-only** (Metadata read-only dapat ditambahkan otomatis). Di Settings aplikasi, bagian **Pembaruan aplikasi**, masukkan token ke kolom password **GitHub PAT** dan pilih **Hubungkan GitHub**. Jangan mengirim token di chat, issue, screenshot, atau log. Token disimpan dengan DPAPI untuk pengguna Windows yang sedang masuk; login GitHub di browser saja tidak mengautentikasi updater. Token yang kedaluwarsa/dicabut perlu diganti melalui pengaturan yang sama.
+Repository dan aset rilis publik, sehingga installer dan pembaruan dapat diunduh tanpa login atau token GitHub. Aplikasi memeriksa `releases/latest` secara publik dan memverifikasi SHA-256 installer sebelum dipasang. Tidak ada PAT yang diminta, disimpan, atau dikirim ke frontend; berkas kredensial lama tidak dipakai oleh updater publik.
 
-Gunakan rilis yang tersedia di halaman Releases publik. Untuk v1.1.0 tanpa rilis lebih baru, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
+Gunakan rilis yang tersedia di halaman Releases publik. Untuk v1.3.0 tanpa rilis lebih baru, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
 
-- [ ] Hubungkan GitHub, tutup aplikasi, lalu buka ulang pada pengguna Windows yang sama. Status terhubung tetap tersedia tanpa mengetik token lagi. Pastikan token tidak terlihat di UI atau log; jangan membagikan berkas kredensial untuk membuktikannya.
-- [ ] Periksa update secara manual melalui **Periksa update**. Periksa juga pemicu saat startup dan interval enam jam selama aplikasi berjalan. Bila interval belum diamati, tandai **Belum diuji**; jangan mengubah jam Windows untuk mempercepatnya.
-- [ ] Online dengan akses yang sah: pemeriksaan selesai; kartu di sudut aplikasi untuk versi lebih baru menampilkan versi, detail rilis, serta tindakan unduh/instal. Detail rilis harus cocok dengan rilis tujuan. Menutup kartu tidak memulai instalasi.
+- [ ] Buka Settings / Build: tidak ada form token atau tombol hubungkan GitHub. Sakelar pemeriksaan otomatis, **Check for updates**, dan status pemeriksaan terakhir tampil sesuai preferensi di `update-preferences.json`.
+- [ ] Periksa update secara manual melalui **Check for updates**. Periksa juga pemicu saat startup dan interval enam jam selama aplikasi berjalan. Bila interval belum diamati, tandai **Belum diuji**; jangan mengubah jam Windows untuk mempercepatnya.
+- [ ] Online dengan akses yang sah: pemeriksaan selesai; kartu di sudut aplikasi untuk versi lebih baru menampilkan versi, detail rilis, maksimal enam poin changelog, serta tindakan unduh/instal. Detail rilis harus cocok dengan rilis tujuan. Menutup kartu tidak memulai instalasi.
+- [ ] Uji **Later** dan **Skip this version**: Later menyembunyikan kartu untuk sesi ini; Skip menyimpan `skipped_version` ke `update-preferences.json` dan tidak ditawarkan lagi sampai versi lebih baru. Untuk update wajib, tombol Skip disembunyikan.
 - [ ] Pilih Nanti saat mengunduh: kartu tersembunyi dan unduhan dapat dipantau dari Settings. Tutup aplikasi untuk menguji unduhan terputus; buka kembali dan coba unduh ulang. Installer tidak berjalan tanpa konfirmasi dan unduhan terputus tidak dipakai sebagai installer lengkap.
 - [ ] Unduhan memperlihatkan progres. File installer dan hash harus sesuai aset installer serta `SHA256SUMS` dari rilis tujuan; ketidakcocokan tidak boleh dilanjutkan ke instalasi.
 - [ ] Buat perubahan config tanpa menyimpan. UI harus mencegah instalasi sampai perubahan disimpan. Batalkan konfirmasi instalasi dan pastikan aplikasi tetap terbuka tanpa menjalankan setup.
 - [ ] Setelah config disimpan, konfirmasikan instalasi. Aplikasi harus menghentikan worker lalu menutup dirinya sebelum setup mengganti file. Aplikasi terbuka kembali secara otomatis; cocokkan versi baru, profil, preset, dan selftest. Uji ini baru dapat dinyatakan lulus dengan rilis lebih baru yang nyata dan diotorisasi.
-- [ ] Offline: aplikasi dan selftest lokal masih dapat dibuka. Pemeriksaan/unduhan update gagal dengan pesan yang dapat dipahami; tidak ada popup sukses palsu. Sambungkan internet dan coba lagi.
-- [ ] Putuskan GitHub atau gunakan token uji yang sudah dicabut. Catat kegagalan autentikasi/akses, bukan informasi bahwa versi sudah terbaru. Hubungkan kembali dengan token yang sah tanpa membagikannya kepada pengelola.
+- [ ] Uji mode mock (`--mock-update`, `--mock-update-required`) untuk memastikan kartu, progres, dan status Instalasi berjalan tanpa mengunduh atau memasang file.
+- [ ] Offline atau rate limit: aplikasi dan selftest lokal masih dapat dibuka. Pemeriksaan/unduhan update gagal dengan pesan yang dapat dipahami; tidak ada popup sukses palsu. Sambungkan internet dan coba lagi.
 
 ## Upgrade dan uninstall
 

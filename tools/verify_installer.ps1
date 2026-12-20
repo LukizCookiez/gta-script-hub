@@ -10,9 +10,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$versionMatch = [regex]::Match((Get-Content -LiteralPath (Join-Path $projectRoot 'launcher\version.py') -Raw), '(?m)^APP_VERSION\s*=\s*["''](?<version>\d+\.\d+\.\d+)["'']\s*$')
-if (-not $versionMatch.Success) { throw 'APP_VERSION must be a three-part numeric string.' }
+$versionMatch = [regex]::Match((Get-Content -LiteralPath (Join-Path $projectRoot 'launcher\version.py') -Raw), '(?m)^APP_VERSION\s*=\s*["''](?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)["'']\s*$')
+if (-not $versionMatch.Success) { throw 'APP_VERSION must be a SemVer X.Y.Z or X.Y.Z-prerelease string.' }
 $appVersion = $versionMatch.Groups['version'].Value
+$numericVersion = ($appVersion -split '[-+]', 2)[0]
 
 function Test-AppSmoke([string]$Executable, [string]$ReportPath) {
     $smokeDirectory = Join-Path $env:LOCALAPPDATA ('Temp\opencode\gta-script-hub-smoke-' + [guid]::NewGuid().ToString('N'))
@@ -74,7 +75,7 @@ if ((Get-Content -LiteralPath (Join-Path $releaseDirectory 'SHA256SUMS') -Raw).T
 if (-not $buildInfo.app_smoke_verified -or $buildInfo.app_smoke_version -cne $appVersion) {
     throw 'Packaging evidence must record a successful frozen smoke test for APP_VERSION.'
 }
-if ((Get-Item -LiteralPath $InstallerPath).VersionInfo.ProductVersion.Trim() -ne $appVersion) {
+if ((Get-Item -LiteralPath $InstallerPath).VersionInfo.ProductVersion.Trim() -ne $numericVersion) {
     throw 'Installer PE product version does not match APP_VERSION.'
 }
 $appExecutable = Join-Path $projectRoot 'gta-script-hub.exe'

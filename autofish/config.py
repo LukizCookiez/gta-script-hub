@@ -19,7 +19,9 @@ DEFAULT_CONFIG = {
     "bait_label": "Cacing",
     "key_pool": ["N", "Y", "ALT"],
     "match_threshold": 0.70,
-    "key_hold_ms": 55,
+    "key_hold_ms": 80,
+    "key_gap_ms": 120,
+    "mouse_move_settle_ms": 60,
     # buka inventaris lewat chat: T -> "/" + perintah -> Enter
     "inventory_command": "i",
     "chat_t_delay_ms": 300,
@@ -33,6 +35,24 @@ DEFAULT_CONFIG = {
     "use_retry_ms": 900,
     "bait_cell": None,
     "use_button": None,
+    # verifikasi & timing adaptif inventaris
+    "inv_settle_ms": 420,
+    "inv_ready_frames": 2,
+    "worm_select_retries": 2,
+    "worm_click_hold_ms": 70,
+    "worm_verify_timeout_ms": 700,
+    "use_verify_timeout_ms": 1200,
+    "phase_stuck_timeout_ms": 6000,
+    "window_grace_ms": 500,
+    # pasca-mancing: ALT -> N -> Y
+    "post_fish_enabled": True,
+    "post_fish_settle_ms": 260,
+    "post_fish_hold_ms": 90,
+    "post_fish_gap_ms": 260,
+    "post_fish_verify_ms": 450,
+    "post_fish_attempts": 2,
+    "post_fish_timeout_ms": 2500,
+    "reset_stable_ms": 350,
     # mini-game
     "retry_same_key_ms": 550,
     "bite_end_gap_ms": 450,
@@ -49,10 +69,13 @@ DEFAULT_CONFIG = {
     "widescreen": "auto",
     "calibration_profiles": {},
     "debug_overlay": False,
+    "input_mode": "scan",
 }
 
 _INT_LIMITS = {
     "key_hold_ms": (10, 500),
+    "key_gap_ms": (0, 1000),
+    "mouse_move_settle_ms": (0, 500),
     "chat_t_delay_ms": (50, 3000),
     "chat_char_delay_ms": (30, 2000),
     "chat_enter_delay_ms": (50, 3000),
@@ -61,6 +84,21 @@ _INT_LIMITS = {
     "reset_delay_ms": (50, 5000),
     "bait_click_delay_ms": (50, 3000),
     "use_retry_ms": (200, 5000),
+    "inv_settle_ms": (0, 3000),
+    "inv_ready_frames": (1, 10),
+    "worm_select_retries": (0, 5),
+    "worm_click_hold_ms": (10, 500),
+    "worm_verify_timeout_ms": (100, 5000),
+    "use_verify_timeout_ms": (200, 8000),
+    "phase_stuck_timeout_ms": (1000, 60000),
+    "window_grace_ms": (0, 5000),
+    "post_fish_settle_ms": (0, 3000),
+    "post_fish_hold_ms": (10, 500),
+    "post_fish_gap_ms": (0, 2000),
+    "post_fish_verify_ms": (100, 5000),
+    "post_fish_attempts": (1, 5),
+    "post_fish_timeout_ms": (300, 15000),
+    "reset_stable_ms": (0, 3000),
     "retry_same_key_ms": (150, 3000),
     "bite_end_gap_ms": (100, 3000),
     "pending_timeout_ms": (500, 15000),
@@ -71,8 +109,15 @@ _INT_LIMITS = {
     "max_failed_cycles": (1, 50),
     "inventory_timeout_ms": (3000, 60000),
 }
-_BOOL_KEYS = ("cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay")
+_BOOL_KEYS = (
+    "cast_enabled",
+    "beep_on_stop",
+    "adaptive_pacing",
+    "debug_overlay",
+    "post_fish_enabled",
+)
 _WIDESCREEN_VALUES = ("auto", "on", "off")
+_INPUT_MODES = ("scan", "vk")
 _HOTKEY_RE = re.compile(
     r"^(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9]|ALT|CTRL|SHIFT|SPACE|ENTER|ESC|TAB)$", re.I
 )
@@ -223,6 +268,15 @@ def normalize_config(raw, log=None) -> dict:
         else:
             _say(log, "config: widescreen tidak valid, pakai 'auto'")
             cfg["widescreen"] = "auto"
+
+    if "input_mode" in raw:
+        value = raw.get("input_mode")
+        text = value.strip().lower() if isinstance(value, str) else ""
+        if text in _INPUT_MODES:
+            cfg["input_mode"] = text
+        else:
+            _say(log, "config: input_mode harus 'scan' atau 'vk', pakai 'scan'")
+            cfg["input_mode"] = "scan"
 
     if "calibration_profiles" in raw:
         profiles = raw.get("calibration_profiles")

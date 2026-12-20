@@ -158,87 +158,39 @@
             <p>Membaca script library dan profil lokal…</p>
           </div>
         </section>
-        <section
-          class="console-panel"
-          id="console-panel"
-          aria-labelledby="console-heading"
-        >
-          <header class="console-header">
-            <div class="console-title">
-              <span data-icon="terminal"></span>
-              <h2 id="console-heading">Live Console</h2>
-              <span class="console-indicator" id="console-indicator"
-                >READY</span
-              >
-            </div>
-            <div class="console-tools">
-              <label class="sr-only" for="log-script">Filter skrip</label
-              ><select id="log-script">
-                <option value="">Semua skrip</option></select
-              ><label class="sr-only" for="log-level">Filter level log</label
-              ><select id="log-level">
-                <option value="">Semua level</option>
-                <option>INFO</option>
-                <option>OK</option>
-                <option>WARN</option>
-                <option>ERROR</option>
-                <option>ACTION</option></select
-              ><button
-                class="icon-button"
-                id="export-logs"
-                aria-label="Export log"
-                title="Export log"
-              >
-                <span data-icon="download"></span></button
-              ><button
-                class="icon-button"
-                id="clear-logs"
-                aria-label="Bersihkan tampilan log"
-                title="Bersihkan tampilan log"
-              >
-                <span data-icon="trash"></span></button
-              ><button
-                class="icon-button"
-                id="expand-console"
-                aria-label="Perbesar console"
-                title="Perbesar console"
-                aria-expanded="false"
-              >
-                <span data-icon="expand"></span>
-              </button>
-            </div>
-          </header>
-          <div
-            class="console-output"
-            id="log-output"
-            tabindex="0"
-            aria-label="Log proses, tekan Tab untuk keluar"
-          >
-            <p class="console-empty">
-              Belum ada output. Jalankan satu skrip untuk mulai memantau log.
-            </p>
-          </div>
-          <footer class="console-footer">
-            <span id="log-count">0 baris</span><span>stdout + stderr</span
-            ><button id="follow-logs" class="text-button" aria-pressed="true">
-              <span class="status-dot"></span><span>Auto-scroll aktif</span>
-            </button>
-          </footer>
-        </section>
         <footer class="workspace-footer">
           <span><span class="status-dot"></span> Local process engine</span
           ><span>GTA San Andreas <span class="separator">/</span> SAMP</span>
         </footer>
       </main>
     </div>
-    <aside id="update-card" class="update-card" aria-labelledby="update-title" hidden>
-      <div class="update-heading"><span class="update-mark" data-icon="download"></span><div><p class="update-eyebrow">PEMBARUAN APLIKASI</p><h2 id="update-title">Update tersedia</h2></div></div>
-      <p id="update-version" class="update-version"></p>
-      <p id="update-notes" class="update-notes"></p>
+    <aside id="update-card" class="update-card" role="region" aria-labelledby="update-title" aria-describedby="update-status" hidden>
+      <div class="update-top">
+        <div class="update-heading">
+          <img class="update-app-icon" src="command-hub.svg" alt="" width="40" height="40">
+          <div class="update-heading-copy">
+            <p class="update-eyebrow">App update</p>
+            <h2 id="update-title">Update available</h2>
+          </div>
+        </div>
+        <button id="update-close" class="update-close" type="button" aria-label="Close update notification" title="Close"><span data-icon="close" aria-hidden="true"></span></button>
+      </div>
+      <div class="update-meta">
+        <span id="update-required" class="update-required" hidden>Required update</span>
+        <span id="update-version" class="update-version"></span>
+      </div>
+      <ul id="update-changelog" class="update-changelog" aria-label="What changed"></ul>
+      <p id="update-more" class="update-more" hidden></p>
+      <p id="update-preserve" class="update-preserve">Your config, profiles, and logs are kept.</p>
       <p id="update-status" role="status" aria-live="polite" aria-atomic="true"></p>
-      <div id="update-progress-wrap" hidden><progress id="update-progress" max="100" aria-label="Progres unduhan update"></progress><p id="update-progress-text" class="mono"></p></div>
-      <p id="update-card-error" class="form-error" hidden></p>
-      <div class="update-actions"><button id="update-details">Detail</button><button id="update-later">Nanti</button><button id="update-action" class="primary">Unduh update</button></div>
+      <div id="update-progress-wrap" hidden><progress id="update-progress" max="100" aria-label="Update download progress"></progress><p id="update-progress-text" class="mono"></p></div>
+      <p id="update-card-error" class="form-error" role="alert" hidden></p>
+      <div class="update-actions">
+        <button id="update-action" class="primary" type="button">Update</button>
+        <button id="update-later" type="button">Later</button>
+        <button id="update-skip" type="button">Skip this version</button>
+        <button id="update-details" type="button">Release details</button>
+      </div>
     </aside>
     <dialog id="modal" aria-labelledby="modal-title">
       <div id="modal-content"></div>

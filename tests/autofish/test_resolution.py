@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import types
 
 import cv2
 import numpy as np
@@ -11,7 +12,7 @@ import pytest
 from autofish import calibration, geometry, pacing, vision, winput
 from autofish.bot import Bot, RunResult
 from autofish.calibrator import calibrate_frame
-from autofish.config import load_config
+from autofish.config import DEFAULT_CONFIG, load_config
 
 RESOLUTIONS = [
     (800, 600),
@@ -337,3 +338,144 @@ def test_engine_run_calibration_with_frame_and_hub_flag(tmp_path, monkeypatch):
     assert captured["config_file"] == config_path
     assert captured["widescreen"] == "off"
     assert any("Kalibrasi selesai" in line for line in hub_logs)
+
+
+class _FakeDpiCall:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+        self.argtypes = None
+        self.restype = None
+
+    def __call__(self, *args):
+        self.calls += 1
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
+class _FakeUser32:
+    def __init__(self, v2=None, system=None):
+        if v2 is not None:
+            self.SetProcessDpiAwarenessContext = _FakeDpiCall(v2)
+        if system is not None:
+            self.SetProcessDPIAware = _FakeDpiCall(system)
+
+
+def _fake_shcore(result):
+    def set_process_dpi_awareness(mode):
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    return types.SimpleNamespace(SetProcessDpiAwareness=set_process_dpi_awareness)
+
+
+def test_dpi_awareness_prefers_per_monitor_v2_and_caches(monkeypatch):
+    monkeypatch.setattr(winput, "_DPI_MODE", None)
+    user32 = _FakeUser32(v2=1, system=1)
+    monkeypatch.setattr(winput, "user32", user32)
+    assert winput.enable_dpi_awareness() == "per-monitor-v2"
+    assert winput.enable_dpi_awareness() == "per-monitor-v2"
+    assert user32.SetProcessDpiAwarenessContext.calls == 1
+    assert user32.SetProcessDPIAware.calls == 0
+    assert winput._DPI_MODE == "per-monitor-v2"
+
+
+def test_dpi_awareness_falls_back_through_shcore_and_system(monkeypatch):
+    monkeypatch.setattr(winput, "_DPI_MODE", None)
+    monkeypatch.setattr(winput, "user32", _FakeUser32(v2=0, system=1))
+    monkeypatch.setattr(
+        winput.ctypes,
+        "windll",
+        types.SimpleNamespace(shcore=_fake_shcore(0)),
+        raising=False,
+    )
+    assert winput.enable_dpi_awareness() == "per-monitor"
+
+    monkeypatch.setattr(winput, "_DPI_MODE", None)
+    user32 = _FakeUser32(v2=OSError("missing"), system=1)
+    monkeypatch.setattr(winput, "user32", user32)
+    monkeypatch.setattr(
+        winput.ctypes,
+        "windll",
+        types.SimpleNamespace(shcore=_fake_shcore(OSError("no shcore"))),
+        raising=False,
+    )
+    assert winput.enable_dpi_awareness() == "system"
+    assert user32.SetProcessDPIAware.calls == 1
+
+    monkeypatch.setattr(winput, "_DPI_MODE", None)
+    monkeypatch.setattr(winput, "user32", _FakeUser32(v2=0, system=0))
+    monkeypatch.setattr(
+        winput.ctypes,
+        "windll",
+        types.SimpleNamespace(shcore=_fake_shcore(1)),
+        raising=False,
+    )
+    assert winput.enable_dpi_awareness() == "unavailable"
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 1.75, 2.0])
+def test_relative_click_maps_to_physical_pixels_under_dpi_scaling(scale):
+    width = int(round(1024 * scale))
+    height = int(round(768 * scale))
+    desktop = (0, 0, 1920, 1080)
+    px, py = geometry.pixel_point(geometry.BAIT_FALLBACK, width, height)
+    nx, ny = winput.normalize_click(px, py, desktop)
+    back_x = nx * (desktop[2] - 1) / 65535.0
+    back_y = ny * (desktop[3] - 1) / 65535.0
+    assert back_x == pytest.approx(px, abs=1.0)
+    assert back_y == pytest.approx(py, abs=1.0)
+
+
+@pytest.mark.parametrize("width,height", RESOLUTIONS)
+@pytest.mark.parametrize("widescreen", ["off", "on", "auto"])
+def test_multiscale_template_matching_for_resolution_and_widescreen(
+    width, height, widescreen, tmp_path, monkeypatch
+):
+    from autofish.resources import prepare_assets
+
+    assets = prepare_assets(tmp_path / "assets")
+    monkeypatch.setenv("GTA_HUB_ASSET_DIR", str(assets))
+    template = vision.read_template("key_n")
+    scales = geometry.hud_scales(width, height, widescreen)
+    sx, sy = scales[-1]
+    tw = max(4, int(round(template.shape[1] * sx)))
+    th = max(4, int(round(template.shape[0] * sy)))
+    scaled = cv2.resize(
+        template,
+        (tw, th),
+        interpolation=(
+            cv2.INTER_AREA
+            if (tw < template.shape[1] or th < template.shape[0])
+            else cv2.INTER_LINEAR
+        ),
+    )
+    pad = 24
+    canvas = np.full((th + pad * 2, tw + pad * 2), 90, dtype=np.uint8)
+    canvas[pad : pad + th, pad : pad + tw] = scaled
+    found = vision.match_variants(canvas, vision.variants_for(template, scales))
+    assert found is not None
+    score, lx, ly, _factor, fw, fh = found
+    assert score > 0.98
+    assert (lx, ly) == (pad, pad)
+    assert (fw, fh) == (tw, th)
+
+
+def test_anchor_signature_detects_grid_title_and_negative(monkeypatch):
+    bot = Bot(dict(DEFAULT_CONFIG), quiet=True)
+    bot.prepare(1024, 768)
+    grid = vision.to_gray(synthetic_inventory(1024, 768))
+    signature = bot._anchor_signature(grid)
+    assert signature is not None and signature[0] == "grid"
+    assert signature[1] == 20
+
+    bot._layout_ready = False
+    blank = np.full((768, 1024), 100, dtype=np.uint8)
+    monkeypatch.setattr(bot, "_match_title", lambda gray: {"score": 0.91})
+    assert bot._anchor_signature(blank) == ("title",)
+
+    bot._layout_ready = False
+    monkeypatch.setattr(bot, "_match_title", lambda gray: None)
+    assert bot._anchor_signature(blank) is None

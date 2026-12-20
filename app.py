@@ -4,6 +4,7 @@ import argparse
 import hmac
 import json
 import logging
+import os
 import runpy
 import secrets
 import sys
@@ -27,8 +28,18 @@ from launcher.updater import UpdateService
 from launcher.version import APP_VERSION
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class AppController:
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        mock_update: bool = False,
+        mock_required: bool = False,
+    ) -> None:
         self.root = root or data_dir()
         self.root.mkdir(parents=True, exist_ok=True)
         self.resources = resource_dir()
@@ -61,8 +72,11 @@ class AppController:
         self._cpu_times = psutil.cpu_times()
         self.updater = UpdateService(
             self.root,
+            current_version=APP_VERSION,
             install_enabled=bool(getattr(sys, "frozen", False))
             and (Path(sys.executable).parent / "unins000.exe").is_file(),
+            mock=bool(mock_update) or _env_flag("GTA_SCRIPT_HUB_MOCK_UPDATE"),
+            mock_required=bool(mock_required) or _env_flag("GTA_SCRIPT_HUB_MOCK_UPDATE_REQUIRED"),
         )
         self._installing = False
         self._install_error = ""
@@ -91,6 +105,8 @@ class AppController:
                     "bootstrap": self._bootstrap,
                     "start": self._start,
                     "stop": self._stop,
+                    "pause": self._pause,
+                    "resume": self._resume,
                     "restart": self._restart,
                     "stop_all": self._stop_all,
                     "save_config": self._save_config,
@@ -106,6 +122,8 @@ class AppController:
                     "check_update": self._check_update,
                     "download_update": self._download_update,
                     "dismiss_update": lambda _: self.updater.dismiss(),
+                    "skip_update": lambda _: self.updater.skip(),
+                    "set_update_auto_check": self._set_update_auto_check,
                     "connect_updates": self._connect_updates,
                     "disconnect_updates": self._disconnect_updates,
                     "install_update": self._install_update,
@@ -181,7 +199,7 @@ class AppController:
 
     def _require_update_desktop(self) -> None:
         if not self.window or not getattr(sys, "frozen", False):
-            raise ValueError("Hubungkan GitHub dan pasang update dari aplikasi desktop terpasang.")
+            raise ValueError("Connect and install updates from the installed desktop app.")
 
     def _connect_updates(self, payload: dict) -> dict:
         self._require_update_desktop()
@@ -203,10 +221,24 @@ class AppController:
         self._install_error = ""
         return self.updater.forget_token()
 
+    def _set_update_auto_check(self, payload: dict) -> dict:
+        value = payload.get("auto_check")
+        if type(value) is not bool:
+            raise ValueError("auto_check must be a boolean.")
+        result = self.updater.set_auto_check(value)
+        if value and result["status"] in {"idle", "current", "error"}:
+            return self.updater.check()
+        return result
+
     def _install_update(self, _: dict) -> bool:
-        self._require_update_desktop()
         if self._installing:
             return True
+        if self.updater.mock:
+            self._installing = True
+            self._install_error = ""
+            threading.Thread(target=self._finish_mock_update, daemon=True).start()
+            return True
+        self._require_update_desktop()
         installer = self.updater.prepare_install()
         self._installing = True
         self._install_error = ""
@@ -214,6 +246,13 @@ class AppController:
             target=self._finish_update, args=(installer,), daemon=True,
         ).start()
         return True
+
+    def _finish_mock_update(self) -> None:
+        try:
+            if not self._closed.wait(2.5):
+                self.updater.complete_mock_install()
+        finally:
+            self._installing = False
 
     def _finish_update(self, installer: Path) -> None:
         from launcher.update_install import schedule_install
@@ -240,7 +279,8 @@ class AppController:
     def start_updates(self) -> None:
         def check_periodically() -> None:
             while not self._closed.is_set():
-                self.updater.check()
+                if self.updater.snapshot()["auto_check"]:
+                    self.updater.check()
                 if self._closed.wait(6 * 60 * 60):
                     break
 
@@ -271,6 +311,14 @@ class AppController:
 
     def _stop(self, payload: dict) -> bool:
         self.manager.stop(payload.get("script_id"))
+        return True
+
+    def _pause(self, payload: dict) -> bool:
+        self.manager.pause(payload.get("script_id"))
+        return True
+
+    def _resume(self, payload: dict) -> bool:
+        self.manager.resume(payload.get("script_id"))
         return True
 
     def _restart(self, payload: dict) -> bool:
@@ -566,6 +614,8 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--report")
+    parser.add_argument("--mock-update", action="store_true")
+    parser.add_argument("--mock-update-required", action="store_true")
     args = parser.parse_args()
     if args.worker:
         return run_worker(args)
@@ -575,7 +625,10 @@ def main() -> int:
     if not args.preview and not args.smoke_test and not instance.acquire():
         instance.close()
         return 0
-    controller = AppController()
+    controller = AppController(
+        mock_update=args.mock_update,
+        mock_required=args.mock_update_required,
+    )
     try:
         if args.smoke_test:
             from launcher.smoke import smoke_test
@@ -585,6 +638,8 @@ def main() -> int:
                 write_json(Path(args.report), report)
             return 0 if report["ok"] else 1
         if args.preview:
+            if controller.updater.mock:
+                controller.updater.check()
             server = preview_server(controller, args.port)
             print(f"Preview http://127.0.0.1:{server.server_port}", flush=True)
             try:

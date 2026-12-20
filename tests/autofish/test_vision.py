@@ -45,20 +45,27 @@ def test_bot_inventory_retry_and_fallback_coordinates():
     use = bot._locate_use(gray)
     assert bait[2] == use[2] == 0.0
     assert 0 < bait[0] < 1918 and 0 < use[1] < 1078
-    bot.inv_step = "BAIT"
-    bot._inventory_step(0.0, gray)
-    assert bot.inv_step == "USE"
-    bot._inventory_step(0.5, gray)
-    assert bot.inv_step == "WAIT_CLOSE"
-    bot._inventory_step(1.5, gray)
-    bot._inventory_step(2.5, gray)
-    bot._inventory_step(3.5, gray)
+    bot._anchor_signature = lambda frame: ("grid",)
+    bot.set_phase(bot.SELECT_WORM, 0.0)
+    bot._process(0.0, gray)
+    assert bot.phase == bot.VERIFY_WORM
+    bot._process(0.5, gray)
+    assert bot.phase == bot.VERIFY_WORM
+    bot._process(0.8, gray)
+    assert bot.phase == bot.CLICK_USE
+    bot._process(1.1, gray)
+    assert bot.phase == bot.VERIFY_USE
+    bot.use_retries = 0
+    bot._process(2.2, gray)
+    assert bot.phase == bot.VERIFY_USE
+    bot._process(2.4, gray)
     assert bot.cycle_failures == 1
+    assert bot.phase == bot.IDLE
     bot._begin_cycle(4.0)
     bot.open_wait = True
     bot.stage_time = 4.0
     bot.attempts = 2
-    bot._match_title = lambda frame: None
+    bot._anchor_signature = lambda frame: None
     bot._opening_step(6.0, gray)
     assert bot.cycle_failures == 2
 

@@ -6,21 +6,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "tools" / "version_info.txt"
+VERSION_RE = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
 
 
 def read_app_version() -> str:
     version_text = (ROOT / "launcher" / "version.py").read_text(encoding="utf-8")
-    match = re.search(r'^APP_VERSION\s*=\s*["\'](\d+\.\d+\.\d+)["\']', version_text, re.M)
-    if not match:
-        raise SystemExit("launcher/version.py must define APP_VERSION as X.Y.Z.")
+    match = re.search(r'^APP_VERSION\s*=\s*["\']([^"\'\s]+)["\']\s*$', version_text, re.M)
+    if not match or not VERSION_RE.fullmatch(match.group(1)):
+        raise SystemExit("launcher/version.py must define APP_VERSION as SemVer X.Y.Z or X.Y.Z-prerelease.")
     return match.group(1)
 
 
+def numeric_version(version: str) -> str:
+    base = version.split("-", 1)[0].split("+", 1)[0]
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", base):
+        raise SystemExit(f"Invalid APP_VERSION: {version!r}.")
+    return base
+
+
 def version_tuple(version: str) -> tuple[int, int, int, int]:
-    parts = version.split(".")
-    while len(parts) < 4:
-        parts.append("0")
-    return (int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3]))
+    parts = numeric_version(version).split(".")
+    return (int(parts[0]), int(parts[1]), int(parts[2]), 0)
 
 
 def render_version_info(version: str) -> str:
@@ -36,7 +47,7 @@ def render_version_info(version: str) -> str:
 
     filevers = version_tuple(version)
     prodvers = version_tuple(version)
-    dotted = f"{version}.0"
+    dotted = f"{numeric_version(version)}.0"
 
     ffi = FixedFileInfo(filevers=filevers, prodvers=prodvers)
     strings = [

@@ -10,11 +10,14 @@ import pytest
 
 from tools.release_manifest import (
     installer_name,
+    parse_changelog_section,
     release_notes,
     validate_tag,
     verify_build_info,
     verify_manifest,
+    verify_update_manifest,
     write_manifest,
+    write_update_manifest,
 )
 
 
@@ -49,15 +52,17 @@ def release(tmp_path):
     return tmp_path, version_file, asset
 
 
-@pytest.mark.parametrize("version", ["0.0.0", "1.2.3", "12.345.6789"])
-def test_numeric_version_asset_name(version):
+@pytest.mark.parametrize("version", ["0.0.0", "1.2.3", "12.345.6789",
+                                     "1.2.3-beta", "1.2.3-rc.1", "1.2.3+build.5"])
+def test_semver_asset_name(version):
     assert installer_name(version) == f"GTA-Script-Hub-Setup-{version}.exe"
 
 
 @pytest.mark.parametrize(
     "version",
     ["v1.2.3", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.-3",
-     "1.2.3-beta", "1.2.3\n", "../1.2.3", "1.2.3/evil.exe", "١.٢.٣"],
+     "1.2.3-", "1.2.3-01", "1.2.3_beta", "1.2.3+bad_meta",
+     "1.2.3\n", "../1.2.3", "1.2.3/evil.exe", "١.٢.٣"],
 )
 def test_reject_unsafe_or_noncanonical_version(version):
     with pytest.raises(ValueError):
@@ -70,11 +75,15 @@ def test_tag_must_match_source_version(release):
     for tag in ("1.2.3", "v1.2.4", "v01.2.3", "v1.2.3\n", "refs/tags/v1.2.3"):
         with pytest.raises(ValueError):
             validate_tag(tag, version_file)
+    version_file.write_text('APP_VERSION = "1.2.3-rc.1"\n', encoding="utf-8")
+    assert validate_tag("v1.2.3-rc.1", version_file) == "1.2.3-rc.1"
+    with pytest.raises(ValueError):
+        validate_tag("v1.2.3", version_file)
 
 
 @pytest.mark.parametrize(
     "source",
-    ["", "APP_VERSION = 123", 'APP_VERSION = "1.2.3-beta"',
+    ["", "APP_VERSION = 123", 'APP_VERSION = "1.2.3-"',
      'APP_VERSION = "1.2.3"\nAPP_VERSION = "2.0.0"',
      'APP_VERSION = get_version()', 'if True:\n    APP_VERSION = "1.2.3"',
      'APP_VERSION = "1.2.3"\nthis is invalid python'],
@@ -273,3 +282,299 @@ def test_linked_build_info_rejected(release):
         pytest.skip(f"Symlinks unavailable: {exc}")
     with pytest.raises(ValueError):
         verify_build_info(directory, "1.2.3")
+
+
+def test_manifest_also_writes_identical_sha256sums_txt(release):
+    directory, _, _ = release
+    manifest = write_manifest(directory, "1.2.3")
+    checksum_txt = directory / "SHA256SUMS.txt"
+    assert manifest == directory / "SHA256SUMS"
+    assert checksum_txt.is_file()
+    assert checksum_txt.read_bytes() == manifest.read_bytes()
+    assert verify_manifest(directory, "1.2.3") == directory / "GTA-Script-Hub-Setup-1.2.3.exe"
+    checksum_txt.write_bytes(checksum_txt.read_bytes() + b"tampered\n")
+    with pytest.raises(ValueError, match="match"):
+        verify_manifest(directory, "1.2.3")
+
+
+def test_manifest_without_sha256sums_txt_still_verifies(release):
+    directory, _, _ = release
+    manifest = write_manifest(directory, "1.2.3")
+    (directory / "SHA256SUMS.txt").unlink()
+    assert verify_manifest(directory, "1.2.3") == directory / "GTA-Script-Hub-Setup-1.2.3.exe"
+    assert manifest.is_file()
+
+
+def test_manifest_rejects_linked_sha256sums_txt(release):
+    directory, _, _ = release
+    external = directory / "external.txt"
+    external.write_text("do not change", encoding="ascii")
+    link = directory / "SHA256SUMS.txt"
+    try:
+        link.symlink_to(external)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    with pytest.raises(ValueError):
+        write_manifest(directory, "1.2.3")
+    with pytest.raises(ValueError):
+        verify_manifest(directory, "1.2.3")
+    assert external.read_text(encoding="ascii") == "do not change"
+
+
+@pytest.mark.parametrize(
+    ("heading", "body", "expected_required"),
+    [
+        ("## v1.2.3: Update", "- Fix one.\n", False),
+        ("## v1.2.3 Required-Update: true", "- Fix one.\n", True),
+        ("## v1.2.3 Required: false", "- Fix one.\n", False),
+        ("## v1.2.3 [required]", "- Fix one.\n", True),
+        ("## v1.2.3", "- Fix one.\n<!-- required: true -->\n", True),
+        ("## v1.2.3", "- Fix one.\n<!-- required: false -->\n", False),
+        ("## v1.2.3", "- Fix one.\nRequired-Update: true\n", True),
+        ("## v1.2.3", "- Fix one.\nRequired: true\n", True),
+        ("## v1.2.3", "- Fix one.\nRequired-Update: false\n", False),
+        ("## v1.2.3", "- Fix one.\nRequired: false\n", False),
+        ("## v1.2.3", "- Fix one.\n[required]\n", True),
+        ("## v1.2.3", "- Fix one.\n[required: false]\n", False),
+    ],
+)
+def test_parse_changelog_section_required_markers(heading, body, expected_required):
+    changelog = f"# Changelog\n\n{heading}\n\n{body}\n## v1.2.2\nOld\n"
+    notes, required = parse_changelog_section(changelog, "1.2.3")
+    assert notes == ["Fix one."]
+    assert required is expected_required
+
+
+def test_parse_changelog_section_extracts_bullets_only():
+    long_bullet = "x" * 250
+    changelog = (
+        "# Changelog\n\n"
+        "## v1.2.3: Update [required]\n\n"
+        "### Details\n"
+        "Paragraph text is ignored.\n"
+        "- First item\n"
+        "* Second item\n"
+        "-   \n"
+        "  - Indented item is ignored\n"
+        "- " + long_bullet + "\n"
+        "<!-- required: true -->\n"
+        "## v1.2.2\n"
+        "- Old item\n"
+    )
+    notes, required = parse_changelog_section(changelog, "1.2.3")
+    assert notes == ["First item", "Second item", "x" * 200]
+    assert required is True
+
+
+def test_update_manifest_generated_from_changelog(release):
+    directory, _, asset = release
+    changelog = directory / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\n## v1.2.3: Update\n\n"
+        "- First fix.\n* Second fix.\n\n<!-- required: true -->\n\n## v1.2.2\nOld\n",
+        encoding="utf-8",
+    )
+    write_manifest(directory, "1.2.3")
+    path = write_update_manifest(
+        directory,
+        "1.2.3",
+        changelog=changelog,
+        published_at="2026-01-02T03:04:05Z",
+    )
+    assert path == directory / "update-manifest.json"
+    raw = path.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert raw.endswith(b"\n")
+    manifest = json.loads(raw.decode("utf-8"))
+    assert set(manifest) == {
+        "version",
+        "required",
+        "release_notes",
+        "download_url",
+        "sha256",
+        "published_at",
+    }
+    assert manifest == {
+        "version": "1.2.3",
+        "required": True,
+        "release_notes": ["First fix.", "Second fix."],
+        "download_url": (
+            "https://github.com/LukizCookiez/gta-script-hub/releases/download/"
+            "v1.2.3/GTA-Script-Hub-Setup-1.2.3.exe"
+        ),
+        "sha256": hashlib.sha256(asset.read_bytes()).hexdigest(),
+        "published_at": "2026-01-02T03:04:05Z",
+    }
+    assert verify_update_manifest(directory, "1.2.3") == path
+
+
+def test_update_manifest_explicit_arguments_override_changelog(release):
+    directory, _, _ = release
+    changelog = "## v1.2.3\n\n- Changelog item\n\n<!-- required: true -->\n"
+    path = write_update_manifest(
+        directory,
+        "1.2.3",
+        changelog=changelog,
+        required=False,
+        release_notes=["Explicit note"],
+        published_at="2026-05-06T07:08:09Z",
+    )
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["required"] is False
+    assert manifest["release_notes"] == ["Explicit note"]
+    assert manifest["published_at"] == "2026-05-06T07:08:09Z"
+    verify_update_manifest(directory, "1.2.3")
+
+
+def test_update_manifest_defaults_and_validation(release):
+    directory, _, _ = release
+    path = write_update_manifest(directory, "1.2.3")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["required"] is False
+    assert manifest["release_notes"] == []
+    assert len(manifest["published_at"]) == 20
+    assert manifest["published_at"].endswith("Z")
+    verify_update_manifest(directory, "1.2.3")
+    for notes in ("not a list", ["ok", ""], ["ok", 3], ["x" * 201]):
+        with pytest.raises(ValueError):
+            write_update_manifest(directory, "1.2.3", release_notes=notes)
+    for bad_required in ("true", 1, 0):
+        with pytest.raises(ValueError):
+            write_update_manifest(directory, "1.2.3", required=bad_required)
+    for bad_time in ("2026-01-02 03:04:05", "2026-13-02T03:04:05Z", "2026-01-02T03:04:05+00:00"):
+        with pytest.raises(ValueError):
+            write_update_manifest(directory, "1.2.3", published_at=bad_time)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"sha256": "0" * 64},
+        {"version": "1.2.4"},
+        {"download_url": "https://example.com/GTA-Script-Hub-Setup-1.2.3.exe"},
+        {"required": "true"},
+        {"required": 1},
+        {"published_at": "2026-01-02 03:04:05"},
+        {"release_notes": "not a list"},
+        {"release_notes": [""]},
+        {"release_notes": [1]},
+        {"release_notes": ["x" * 201]},
+        {"extra": "field"},
+        {"sha256": None},
+    ],
+)
+def test_verify_update_manifest_rejects_tampering(release, overrides):
+    directory, _, _ = release
+    write_manifest(directory, "1.2.3")
+    path = write_update_manifest(directory, "1.2.3", published_at="2026-01-02T03:04:05Z")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in overrides.items():
+        if value is None:
+            manifest.pop(key, None)
+        else:
+            manifest[key] = value
+    path.write_text(json.dumps(manifest), encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError):
+        verify_update_manifest(directory, "1.2.3")
+
+
+def test_verify_update_manifest_requires_fields(release):
+    directory, _, _ = release
+    path = write_update_manifest(directory, "1.2.3")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest.pop("published_at")
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError):
+        verify_update_manifest(directory, "1.2.3")
+
+
+def test_verify_update_manifest_rejects_missing_or_linked_file(release):
+    directory, _, _ = release
+    with pytest.raises(ValueError, match="missing"):
+        verify_update_manifest(directory, "1.2.3")
+    path = write_update_manifest(directory, "1.2.3")
+    external = directory / "external-manifest.json"
+    external.write_bytes(path.read_bytes())
+    path.unlink()
+    try:
+        path.symlink_to(external)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    with pytest.raises(ValueError):
+        verify_update_manifest(directory, "1.2.3")
+
+
+def test_cli_generate_writes_update_manifest_for_changelog_section(release):
+    directory, version_file, _ = release
+    changelog = directory / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\n## v1.2.3\n\n- CLI note.\n\nRequired-Update: true\n",
+        encoding="utf-8",
+    )
+    tool = Path(__file__).resolve().parents[1] / "tools" / "release_manifest.py"
+    result = subprocess.run(
+        [
+            sys.executable, str(tool), "generate", "--tag", "v1.2.3",
+            "--version-file", str(version_file), "--asset-dir", str(directory),
+            "--changelog", str(changelog), "--published-at", "2026-03-04T05:06:07Z",
+        ],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (directory / "SHA256SUMS").read_bytes() == (directory / "SHA256SUMS.txt").read_bytes()
+    manifest = json.loads((directory / "update-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["release_notes"] == ["CLI note."]
+    assert manifest["required"] is True
+    assert manifest["published_at"] == "2026-03-04T05:06:07Z"
+    verify = subprocess.run(
+        [
+            sys.executable, str(tool), "verify", "--tag", "v1.2.3",
+            "--version-file", str(version_file), "--asset-dir", str(directory),
+            "--require-update-manifest",
+        ],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert verify.returncode == 0, verify.stderr
+
+
+def test_cli_generate_skips_update_manifest_without_changelog_section(release):
+    directory, version_file, _ = release
+    changelog = directory / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## v1.2.2\n\n- Older.\n", encoding="utf-8")
+    tool = Path(__file__).resolve().parents[1] / "tools" / "release_manifest.py"
+    result = subprocess.run(
+        [
+            sys.executable, str(tool), "generate", "--tag", "v1.2.3",
+            "--version-file", str(version_file), "--asset-dir", str(directory),
+            "--changelog", str(changelog),
+        ],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (directory / "SHA256SUMS").is_file()
+    assert (directory / "SHA256SUMS.txt").is_file()
+    assert not (directory / "update-manifest.json").exists()
+
+
+def test_cli_verify_requires_update_manifest_only_with_flag(release):
+    directory, version_file, _ = release
+    write_manifest(directory, "1.2.3")
+    tool = Path(__file__).resolve().parents[1] / "tools" / "release_manifest.py"
+    base = [
+        sys.executable, str(tool), "verify", "--tag", "v1.2.3",
+        "--version-file", str(version_file), "--asset-dir", str(directory),
+    ]
+    result = subprocess.run(base, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    required = subprocess.run(
+        base + ["--require-update-manifest"],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert required.returncode != 0
+    assert "update-manifest.json is missing" in required.stderr
+    write_update_manifest(directory, "1.2.3", published_at="2026-01-02T03:04:05Z")
+    required = subprocess.run(
+        base + ["--require-update-manifest"],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert required.returncode == 0, required.stderr

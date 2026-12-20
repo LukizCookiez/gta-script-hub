@@ -46,8 +46,8 @@ def test_original_fishing_scenarios_preserved(glitch):
             (0.61, "key", "/"),
             (0.74, "key", "i"),
             (1.22, "key", "ENTER"),
-            (1.38, "click", 547, 392),
-            (1.66, "click", 1120, 534),
+            (1.81, "click", 547, 392),
+            (2.8, "click", 1120, 534),
         ]
 
 

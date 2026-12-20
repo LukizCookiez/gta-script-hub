@@ -48,6 +48,7 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_SCANCODE = 0x0008
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_ABSOLUTE = 0x8000
 MOUSEEVENTF_VIRTUALDESK = 0x4000
@@ -59,6 +60,10 @@ SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 GA_ROOT = 2
+GA_ROOTOWNER = 3
+
+INPUT_MODE = "scan"  # "scan" = DirectInput-friendly, "vk" = virtual key lama
+_DPI_MODE = None
 
 user32.SendInput.argtypes = (wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 user32.SendInput.restype = wt.UINT
@@ -141,21 +146,54 @@ def _send_input(inp: INPUT):
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
-def send_key(name: str, hold: float = 0.055):
-    """Tekan tombol dengan VK + scancode (lebih aman untuk game/DirectInput)."""
+def set_input_mode(mode: str) -> str:
+    """Pilih metode keystroke: 'scan' (DirectInput) atau 'vk' (virtual key)."""
+    global INPUT_MODE
+    text = str(mode or "").strip().lower()
+    INPUT_MODE = "vk" if text == "vk" else "scan"
+    return INPUT_MODE
+
+
+def input_mode() -> str:
+    return INPUT_MODE
+
+
+def _keyboard_input(vk: int, scan: int, flags: int) -> INPUT:
+    inp = INPUT(type=INPUT_KEYBOARD)
+    inp.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
+    return inp
+
+
+def send_key(name: str, hold: float = 0.08):
+    """Tekan tombol dengan hold yang cukup agar terbaca SA-MP/DirectInput.
+
+    Mode default 'scan' mengirim KEYEVENTF_SCANCODE tanpa virtual key, sehingga
+    game yang membaca DirectInput tetap menerima tombol walau layout keyboard
+    berbeda. Mode 'vk' mempertahankan perilaku lama untuk kompatibilitas.
+    """
     vk, scan, ext = key_spec(name)
-    flags = KEYEVENTF_EXTENDEDKEY if ext else 0
-    down = INPUT(type=INPUT_KEYBOARD)
-    down.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
-    up = INPUT(type=INPUT_KEYBOARD)
-    up.ki = KEYBDINPUT(
-        wVk=vk, wScan=scan, dwFlags=flags | KEYEVENTF_KEYUP, time=0, dwExtraInfo=0
-    )
+    base = KEYEVENTF_EXTENDEDKEY if ext else 0
+    if INPUT_MODE == "scan" and scan:
+        down = _keyboard_input(0, scan, base | KEYEVENTF_SCANCODE)
+        up = _keyboard_input(0, scan, base | KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP)
+    else:
+        down = _keyboard_input(vk, scan, base)
+        up = _keyboard_input(vk, scan, base | KEYEVENTF_KEYUP)
+    hold = max(0.001, float(hold))
     _send_input(down)
     try:
         time.sleep(hold)
     finally:
         _send_input(up)
+
+
+def press_sequence(keys, hold: float = 0.08, gap: float = 0.12):
+    """Kirim rangkaian tombol (mis. ALT -> N -> Y) dengan jeda eksplisit."""
+    names = [str(k) for k in keys]
+    for index, name in enumerate(names):
+        send_key(name, hold)
+        if index < len(names) - 1 and gap > 0:
+            time.sleep(gap)
 
 
 def virtual_desktop_rect():
@@ -179,7 +217,7 @@ def normalize_click(x: float, y: float, desktop_rect):
     return (max(0, min(65535, nx)), max(0, min(65535, ny)))
 
 
-def send_click(x: float, y: float, hold: float = 0.045):
+def send_click(x: float, y: float, hold: float = 0.045, settle: float = 0.05):
     nx, ny = normalize_click(x, y, virtual_desktop_rect())
     mv = INPUT(type=INPUT_MOUSE)
     mv.mi = MOUSEINPUT(
@@ -191,7 +229,7 @@ def send_click(x: float, y: float, hold: float = 0.045):
         dwExtraInfo=0,
     )
     _send_input(mv)
-    time.sleep(0.05)
+    time.sleep(max(0.0, float(settle)))
     dn = INPUT(type=INPUT_MOUSE)
     dn.mi = MOUSEINPUT(
         dx=0, dy=0, mouseData=0, dwFlags=MOUSEEVENTF_LEFTDOWN, time=0, dwExtraInfo=0
@@ -202,7 +240,7 @@ def send_click(x: float, y: float, hold: float = 0.045):
     )
     _send_input(dn)
     try:
-        time.sleep(hold)
+        time.sleep(max(0.001, float(hold)))
     finally:
         _send_input(up)
 
@@ -230,25 +268,101 @@ def foreground_process_name() -> str | None:
     return window_process_name(hwnd) if hwnd else None
 
 
-def foreground_game_rect(targets):
-    """Bila jendela terdepan milik proses game: (x, y, w, h) area client di layar."""
-    hwnd = user32.GetForegroundWindow()
+def client_rect(hwnd):
+    """Area client (x, y, w, h) dalam koordinat layar, atau None."""
     if not hwnd:
         return None
-    root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
-    name = window_process_name(root)
-    if name not in targets:
-        return None
     rect = wt.RECT()
-    if not user32.GetClientRect(root, ctypes.byref(rect)):
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
         return None
     w, h = rect.right - rect.left, rect.bottom - rect.top
     if w < 320 or h < 240:
         return None
     pt = wt.POINT(0, 0)
-    if not user32.ClientToScreen(root, ctypes.byref(pt)):
+    if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
         return None
     return (pt.x, pt.y, w, h)
+
+
+def _root_window(hwnd):
+    if not hwnd:
+        return hwnd
+    return user32.GetAncestor(hwnd, GA_ROOTOWNER) or user32.GetAncestor(
+        hwnd, GA_ROOT
+    ) or hwnd
+
+
+def _top_level_windows():
+    handles = []
+    proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)(
+        lambda hwnd, _lparam: handles.append(hwnd) or True
+    )
+    try:
+        user32.EnumWindows(proc, 0)
+    except Exception:
+        pass
+    return handles
+
+
+def find_game_window(targets):
+    """Cari hwnd game: foreground dulu, lalu jendela terlihat terbesar."""
+    wanted = {str(t).lower() for t in targets or ()}
+    if not wanted:
+        return None
+    foreground = _root_window(user32.GetForegroundWindow())
+    candidates = []
+    if foreground:
+        candidates.append(foreground)
+    candidates.extend(_top_level_windows())
+    seen = set()
+    best = None
+    best_area = 0
+    for hwnd in candidates:
+        if not hwnd or hwnd in seen:
+            continue
+        seen.add(hwnd)
+        try:
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                continue
+            if window_process_name(hwnd) not in wanted:
+                continue
+        except Exception:
+            continue
+        rect = client_rect(hwnd)
+        if rect is None:
+            continue
+        if hwnd == foreground:
+            return hwnd
+        area = rect[2] * rect[3]
+        if area > best_area:
+            best, best_area = hwnd, area
+    return best
+
+
+def window_alive(hwnd) -> bool:
+    try:
+        return bool(hwnd) and bool(user32.IsWindow(hwnd))
+    except Exception:
+        return False
+
+
+def is_foreground(hwnd) -> bool:
+    try:
+        return _root_window(user32.GetForegroundWindow()) == hwnd
+    except Exception:
+        return False
+
+
+def foreground_game_rect(targets):
+    """Bila jendela terdepan milik proses game: (x, y, w, h) area client di layar."""
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    root = _root_window(hwnd)
+    name = window_process_name(root)
+    if name not in targets:
+        return None
+    return client_rect(root)
 
 
 def key_down(vk: int) -> bool:
@@ -256,27 +370,38 @@ def key_down(vk: int) -> bool:
 
 
 def enable_dpi_awareness():
-    """Aktifkan Per-Monitor DPI Awareness V2 agar koordinat klik 1:1 piksel."""
+    """Aktifkan Per-Monitor DPI Awareness V2 agar koordinat klik 1:1 piksel.
+
+    Idempoten: hasil percobaan pertama di-cache, dan fungsi ini juga dipanggil
+    saat modul diimpor supaya proses Python (bukan hanya engine) sadar DPI.
+    """
+    global _DPI_MODE
+    if _DPI_MODE is not None:
+        return _DPI_MODE
+    mode = "unavailable"
     try:
         set_context = user32.SetProcessDpiAwarenessContext
         set_context.argtypes = (ctypes.c_void_p,)
         set_context.restype = wt.BOOL
         if set_context(ctypes.c_void_p(-4)):
-            return "per-monitor-v2"
+            mode = "per-monitor-v2"
     except Exception:
         pass
-    try:
-        result = ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        if result == 0:
-            return "per-monitor"
-    except Exception:
-        pass
-    try:
-        if user32.SetProcessDPIAware():
-            return "system"
-    except Exception:
-        pass
-    return "unavailable"
+    if mode == "unavailable":
+        try:
+            result = ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            if result == 0:
+                mode = "per-monitor"
+        except Exception:
+            pass
+    if mode == "unavailable":
+        try:
+            if user32.SetProcessDPIAware():
+                mode = "system"
+        except Exception:
+            pass
+    _DPI_MODE = mode
+    return mode
 
 
 def beep(freq=880, ms=180):
@@ -286,3 +411,10 @@ def beep(freq=880, ms=180):
         winsound.Beep(freq, ms)
     except Exception:
         pass
+
+
+# Per-Monitor DPI Awareness harus aktif sebelum koordinat window dipakai.
+try:
+    enable_dpi_awareness()
+except Exception:
+    pass

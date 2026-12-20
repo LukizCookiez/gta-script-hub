@@ -1,6 +1,28 @@
-# Verifikasi rilis 1.1.0
+# Verifikasi rilis beta 1.1.0
 
-Tanggal: 19 Desember 2026. Lingkungan lokal Windows x64, Python 3.13.18, WebView2 tersedia. Hasil di sini berlaku untuk pemeriksaan yang disebutkan; pengujian penerimaan di laptop pengguna tetap memerlukan hasil terpisah.
+## Verifikasi lokal 1.3.0
+
+Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64, venv lokal diperbaiki agar `build.bat` berjalan langsung. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Ruff | `ruff check .` lulus |
+| Compile | `python -m compileall` lulus |
+| Suite pytest + coverage | 409 lulus, 5 dilewati (tes symlink Windows, WinError 1314), coverage 81,68% |
+| Build lokal | `cmd /c build.bat` exit 0; `tools/verify_build.py` PASS, resource PE 1.3.0.0, smoke worker dan selftest Auto Fishing lulus |
+| Metadata versi | `tools/version_info.txt` diregenerasi ke 1.3.0.0; `tests/test_version_metadata.py` lulus |
+| Changelog | Bagian v1.3.0 terbaca oleh `release_manifest.py` (20 poin, `required: false`) |
+
+### Belum diverifikasi
+
+- Uji manual GTA SA dan VMware sesuai [RESOLUTION_COMPATIBILITY.md](RESOLUTION_COMPATIBILITY.md) belum dijalankan karena tidak ada sesi game atau VM di mesin ini.
+- Installer Inno Setup belum dibangun karena `ISCC.exe` tidak tersedia; `tools/verify_installer.ps1` dan `tools/verify_update_handoff.py` belum dijalankan.
+- Build belum ditandatangani; jalur code-signing dengan sertifikat nyata belum diuji.
+- Run GitHub Actions, publikasi Release 1.3.0, dan penandaan pre-release untuk Release v1.0.0 sampai v1.2.0 belum diamati pada saat catatan ini ditulis.
+
+## Verifikasi rilis beta 1.1.0
+
+Tanggal: 19 Desember 2026. Lingkungan lokal Windows x64, Python 3.13.18, WebView2 tersedia. Hasil di sini berlaku untuk pemeriksaan yang disebutkan; pengujian penerimaan di laptop pengguna tetap memerlukan hasil terpisah. Rilis 1.1.0 berstatus beta.
 
 | Pemeriksaan | Hasil |
 | --- | --- |

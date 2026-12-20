@@ -17,12 +17,16 @@ def test_fishing_form_json_preserves_settings(request):
     assert value["autofish"]["bait_cell"] == [0.3, 0.4]
     expect(page.locator('[name="af_calibration_profiles"]')).to_have_value("{}")
     page.locator('[name="af_widescreen"]').select_option("on")
+    page.locator('[name="af_input_mode"]').select_option("vk")
     page.locator('[name="af_adaptive_pacing"]').uncheck()
     page.locator('[name="af_debug_overlay"]').check()
+    page.locator('[name="af_post_fish_enabled"]').uncheck()
     value = json.loads(page.locator("#json-editor").input_value())
     assert value["autofish"]["widescreen"] == "on"
+    assert value["autofish"]["input_mode"] == "vk"
     assert value["autofish"]["adaptive_pacing"] is False
     assert value["autofish"]["debug_overlay"] is True
+    assert value["autofish"]["post_fish_enabled"] is False
     value["autofish"]["widescreen"] = "off"
     value["autofish"]["calibration_profiles"] = {}
     page.locator("#json-editor").fill(json.dumps(value))
@@ -43,6 +47,7 @@ def test_fishing_form_json_preserves_settings(request):
     expect(page.locator("h1")).to_have_text("Config Editor")
     expect(page.locator('[name="af_open_attempts"]')).to_have_value("5")
     expect(page.locator('[name="af_widescreen"]')).to_have_value("off")
+    expect(page.locator('[name="af_input_mode"]')).to_have_value("vk")
     expect(page.locator('[name="af_debug_overlay"]')).to_be_checked()
     assert (
         json.loads(page.locator("#json-editor").input_value())["autofish"][

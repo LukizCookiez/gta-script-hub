@@ -2,7 +2,7 @@
 
 Launcher desktop Windows untuk mengelola banyak skrip Python dari satu dashboard. Tersedia Run, Stop, Restart, retry saat crash, live console, import skrip, editor config, dan profil lokal dengan preset terpisah.
 
-Untuk pengguna, gunakan installer dari [Releases publik](https://github.com/LukizCookiez/gta-script-hub/releases) tanpa perlu login GitHub. Rilis terbaru adalah `1.2.0`: unduh `GTA-Script-Hub-Setup-1.2.0.exe`, `SHA256SUMS`, dan `build-info.json`, cocokkan hash, lalu jalankan setup. Python tidak diperlukan. Installer memasang aplikasi per pengguna dan menawarkan bootstrapper Microsoft bila WebView2 belum tersedia; pengunduhan runtime memerlukan internet. Build belum ditandatangani sertifikat code-signing dan dapat memunculkan peringatan SmartScreen. Lihat [panduan uji laptop](docs/CLIENT_TESTING.md) sebelum memasang.
+Untuk pengguna, gunakan installer dari [Releases publik](https://github.com/LukizCookiez/gta-script-hub/releases) tanpa perlu login GitHub. Rilis terbaru adalah `1.3.0`: unduh `GTA-Script-Hub-Setup-1.3.0.exe`, `SHA256SUMS`, `SHA256SUMS.txt`, `update-manifest.json`, dan `build-info.json`, cocokkan hash, lalu jalankan setup. Versi `v1.0.0` sampai `v1.2.0` berstatus beta. Python tidak diperlukan. Installer memasang aplikasi per pengguna dan menawarkan bootstrapper Microsoft bila WebView2 belum tersedia; pengunduhan runtime memerlukan internet. Build belum ditandatangani sertifikat code-signing dan dapat memunculkan peringatan SmartScreen. Lihat [panduan uji laptop](docs/CLIENT_TESTING.md) sebelum memasang.
 
 Developer tetap dapat membuat satu executable portable `gta-script-hub.exe` pada root melalui `build.bat`. Tutup launcher dan worker sebelum mengganti file tersebut. Sumber versi aplikasi adalah `APP_VERSION` pada `launcher/version.py`. Rilis dari CI dan pengujian manual laptop tetap dicatat terpisah; pengujian di laptop pengguna belum dinyatakan selesai oleh panduan ini.
 
@@ -12,22 +12,20 @@ Pemetaan file, perubahan adapter, serta bukti bahwa sumber tetap utuh tersedia d
 
 ## Update dari repository publik
 
-Repository dan aset rilis kini publik, sehingga installer pertama dapat diunduh tanpa login GitHub. Untuk update dalam aplikasi, lakukan pengaturan sekali di aplikasi desktop:
+Repository dan aset rilis publik, sehingga installer dan pembaruan dapat diunduh tanpa login atau token GitHub. Aplikasi memeriksa `https://api.github.com/repos/LukizCookiez/gta-script-hub/releases/latest` secara publik saat startup (bila `auto_check` aktif), setiap enam jam, dan lewat **Check for updates** di Settings / Build. Tidak ada PAT yang diminta, disimpan, atau dikirim ke frontend.
 
-1. Di GitHub, buka Settings akun, Developer settings, Personal access tokens, lalu Fine-grained tokens. Buat token dengan resource owner `LukizCookiez`, akses **Only select repositories** untuk `gta-script-hub`, dan repository permission **Contents: Read-only**. Izin Metadata read-only dapat disertakan otomatis oleh GitHub; tidak perlu izin tulis.
-2. Buka Settings aplikasi, bagian **Pembaruan aplikasi**. Masukkan token ke kolom password **GitHub PAT**, lalu pilih **Hubungkan GitHub**. Jangan kirim token melalui chat, issue, screenshot, atau log. Unduhan manual dari halaman Releases tidak memerlukan token.
-3. Token disimpan dengan Windows DPAPI untuk pengguna Windows yang sedang masuk. Login GitHub di browser saja tidak mengautentikasi updater. Hubungkan kembali bila token kedaluwarsa/dicabut atau memakai pengguna Windows lain; jangan menganggap salinan data kredensial akan bekerja pada laptop lain.
+Alur update memeriksa rilis saat startup dan setiap enam jam selama aplikasi berjalan. Tombol **Check for updates** menjalankan pemeriksaan manual. Kartu di sudut aplikasi menampilkan versi, detail rilis, badge **Required update** bila wajib, maksimal enam poin changelog, serta tombol **Update**, **Later**, dan **Skip this version** (disembunyikan untuk update wajib). Unduhan diverifikasi SHA-256 sebelum dipasang. Instalasi memerlukan konfirmasi; aplikasi menghentikan worker dan menutup dirinya sebelum setup berjalan. Simpan perubahan Config Editor terlebih dahulu karena UI mencegah instalasi saat config belum disimpan. Profil dan preset di `%APPDATA%\gta-script-hub` dipertahankan, dan preferensi update disimpan terpisah di `update-preferences.json`.
 
-Alur update memeriksa rilis saat startup dan setiap enam jam selama aplikasi berjalan. Tombol **Periksa update** menjalankan pemeriksaan manual. Kartu di sudut aplikasi menampilkan versi, detail rilis, unduhan, progres, dan tindakan instalasi. Instalasi memerlukan konfirmasi; aplikasi menghentikan worker dan menutup dirinya sebelum setup berjalan. Simpan perubahan Config Editor terlebih dahulu karena UI mencegah instalasi saat config belum disimpan. Profil dan preset di `%APPDATA%\gta-script-hub` dipertahankan.
+Mode uji lokal: `python app.py --mock-update --preview` atau environment `GTA_SCRIPT_HUB_MOCK_UPDATE=1`; tambahkan `--mock-update-required` atau `GTA_SCRIPT_HUB_MOCK_UPDATE_REQUIRED=1` untuk menguji update wajib. Mode mock tidak mengunduh atau memasang file dan tidak memanggil GitHub.
 
-Alur ini masih memerlukan [pengujian laptop online/offline dan upgrade lintas versi](docs/CLIENT_TESTING.md). Tidak adanya jaringan atau akses GitHub harus tampil sebagai kegagalan pemeriksaan, bukan bukti bahwa versi sudah terbaru. Catatan perubahan tersedia di [CHANGELOG.md](CHANGELOG.md); maintainer mengikuti [panduan rilis](docs/RELEASING.md).
+Alur ini masih memerlukan [pengujian laptop online/offline dan upgrade lintas versi](docs/CLIENT_TESTING.md). Tidak adanya jaringan atau rate limit GitHub harus tampil sebagai kegagalan pemeriksaan, bukan bukti bahwa versi sudah terbaru. Catatan perubahan tersedia di [CHANGELOG.md](CHANGELOG.md); maintainer mengikuti [panduan rilis](docs/RELEASING.md).
 
 ## Mulai memakai aplikasi
 
 1. Buka `.exe`, lalu klik kartu akun atau **Buat profil**.
 2. Isi username lokal dan server target. Profil ini tidak melakukan login ke server game.
-3. Klik **Run Script** pada satu atau beberapa kartu. Maksimal 16 worker aktif bersamaan.
-4. Pantau stdout dan stderr di Live Console. Tombol slider kartu membuka pilihan mode, PID, path, dan retry.
+3. Klik **Run** pada kartu skrip. UI memakai **Mode Satu Skrip**: hanya satu skrip aktif pada satu waktu, sehingga hentikan skrip berjalan sebelum menjalankan skrip lain. Backend tetap menolak lebih dari 16 proses aktif.
+4. Pantau stdout dan stderr di halaman **Live Console**, lalu buka halaman **Runner** per skrip untuk memilih mode, melihat PID/path/retry, serta memakai Jeda, Lanjutkan, atau Ulangi.
 5. Klik Stop, Restart, atau Stop All. Saat berpindah profil atau sign out, semua worker harus sudah berhenti.
 6. Atur delay dan auto-restart default melalui Config Editor. Auto-restart juga dapat diaktifkan per skrip lewat sakelar di kartu Dashboard; pengaturan disimpan per profil dan berlaku pada Run/Restart berikutnya. Buka bagian **Auto Fishing · pengaturan hasil migrasi** untuk hotkey, threshold, target proses fishing, koordinat, retry inventory, widescreen, pacing adaptif, overlay debug, dan profil kalibrasi. Form dan JSON dapat diedit dua arah. Klik Save Config untuk menyimpan. Reset mengisi ulang form; Save tetap diperlukan.
 
@@ -79,7 +77,7 @@ gta-script-hub/
 │   ├── process_job.py             # Windows Job Object untuk seluruh turunan worker
 │   ├── version.py                 # APP_VERSION dan repository update
 │   ├── updater.py                 # Periksa rilis GitHub dan unduh installer
-│   ├── update_credentials.py      # Penyimpanan token Windows DPAPI per pengguna
+│   ├── update_credentials.py      # Kompatibilitas kredensial lama (updater publik tidak memakai token)
 │   ├── update_install.py          # Handoff instalasi setelah aplikasi ditutup
 │   ├── desktop_instance.py        # Penguncian instance desktop
 │   └── smoke.py                   # Probe worker dalam build frozen
@@ -199,7 +197,7 @@ $env:GTA_SCRIPT_HUB_DATA_DIR = "D:\HubTestData"
 .venv\Scripts\python.exe app.py
 ```
 
-Backup folder data untuk memindahkan profil dan skrip. Token updater dilindungi DPAPI pengguna Windows; hubungkan GitHub lagi pada pengguna/perangkat baru dan jangan menaruh token di backup teks biasa. JSON rusak menghasilkan error yang terlihat dan tidak ditimpa dengan default. Pulihkan file dari backup atau perbaiki JSON, lalu buka ulang aplikasi. Hindari dua proses development memakai direktori data yang sama. Folder `runs` menyimpan arsip sesi dan dapat dibersihkan saat aplikasi ditutup; retensi total disk belum otomatis. Upgrade dan uninstall mempertahankan data pengguna; penghapusan data pribadi dilakukan terpisah oleh pemiliknya.
+Backup folder data untuk memindahkan profil dan skrip. Berkas `update-preferences.json` menyimpan preferensi pemeriksaan update dan ikut tersalin bersama data lain. JSON rusak menghasilkan error yang terlihat dan tidak ditimpa dengan default. Pulihkan file dari backup atau perbaiki JSON, lalu buka ulang aplikasi. Hindari dua proses development memakai direktori data yang sama. Folder `runs` menyimpan arsip sesi dan dapat dibersihkan saat aplikasi ditutup; retensi total disk belum otomatis. Upgrade dan uninstall mempertahankan data pengguna; penghapusan data pribadi dilakukan terpisah oleh pemiliknya.
 
 ## Menambah skrip
 

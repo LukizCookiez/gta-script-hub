@@ -72,15 +72,19 @@ jobs:
           }
       - name: Verify per-user install, upgrade, and uninstall
         run: ./tools/verify_installer.ps1 -InstallTest
+      - name: Generate release checksums and update manifest
+        run: .\.venv\Scripts\python.exe tools/release_manifest.py generate --tag "$env:GITHUB_REF_NAME"
       - name: Verify release assets
-        run: .\.venv\Scripts\python.exe tools/release_manifest.py verify --tag "$env:GITHUB_REF_NAME"
+        run: .\.venv\Scripts\python.exe tools/release_manifest.py verify --tag "$env:GITHUB_REF_NAME" --require-update-manifest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: |
             artifacts/release/GTA-Script-Hub-Setup-*.exe
             artifacts/release/SHA256SUMS
+            artifacts/release/SHA256SUMS.txt
             artifacts/release/build-info.json
+            artifacts/release/update-manifest.json
           if-no-files-found: error
           retention-days: 7
 
@@ -106,7 +110,7 @@ jobs:
           name: release-assets
           path: artifacts/release
       - name: Verify downloaded installer against source version and checksum
-        run: python tools/release_manifest.py verify --tag "$env:GITHUB_REF_NAME"
+        run: python tools/release_manifest.py verify --tag "$env:GITHUB_REF_NAME" --require-update-manifest
       - name: Extract version release notes
         run: python tools/release_manifest.py notes --tag "$env:GITHUB_REF_NAME" --output "$env:RUNNER_TEMP/release-notes.md"
       - name: Record signing status and warn if unsigned
@@ -125,11 +129,21 @@ jobs:
           $version = python tools/release_manifest.py check-version --tag "$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE -ne 0) { throw 'Release tag validation failed.' }
           $installer = "artifacts/release/GTA-Script-Hub-Setup-$version.exe"
-          gh release create "$env:GITHUB_REF_NAME" "$installer" 'artifacts/release/SHA256SUMS' 'artifacts/release/build-info.json' `
-            --draft --verify-tag --target "$env:GITHUB_SHA" --title "$env:GITHUB_REF_NAME" `
-            --notes-file "$env:RUNNER_TEMP/release-notes.md"
+          $createArgs = @(
+            "$env:GITHUB_REF_NAME", $installer, 'artifacts/release/SHA256SUMS', 'artifacts/release/SHA256SUMS.txt',
+            'artifacts/release/build-info.json', 'artifacts/release/update-manifest.json',
+            '--draft', '--verify-tag', '--target', "$env:GITHUB_SHA", '--title', "$env:GITHUB_REF_NAME",
+            '--notes-file', "$env:RUNNER_TEMP/release-notes.md"
+          )
+          $isPrerelease = $version.Contains('-')
+          if ($isPrerelease) { $createArgs += '--prerelease' }
+          gh release create @createArgs
           if ($LASTEXITCODE -ne 0) {
             throw 'Release creation failed. Existing releases and assets must be reviewed manually; they are never overwritten.'
           }
-          gh release edit "$env:GITHUB_REF_NAME" --draft=false --latest
+          if ($isPrerelease) {
+            gh release edit "$env:GITHUB_REF_NAME" --draft=false --prerelease
+          } else {
+            gh release edit "$env:GITHUB_REF_NAME" --draft=false --latest
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; inspect the draft release.' }

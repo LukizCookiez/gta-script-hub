@@ -64,6 +64,94 @@ def nav(page, name):
     expect(page.locator("h1")).to_have_text(name)
 
 
+def test_dashboard_theme_lock_and_console_separation(ui, controller):
+    page, errors = ui
+    expect(page.locator("#console-panel")).to_have_count(0)
+    expect(page.locator("#lock-count")).to_have_text("0")
+    expect(page.locator("#lock-pill")).to_have_attribute("data-state", "free")
+    tokens = page.evaluate(
+        """() => {
+            const style = getComputedStyle(document.documentElement);
+            return {
+                accent: style.getPropertyValue('--accent').trim(),
+                accentDark: style.getPropertyValue('--accent-dark').trim(),
+                bg: style.getPropertyValue('--bg').trim(),
+                sidebar: style.getPropertyValue('--sidebar').trim(),
+            };
+        }"""
+    )
+    assert tokens == {
+        "accent": "#10b981",
+        "accentDark": "#064e3b",
+        "bg": "#0b0d12",
+        "sidebar": "#0f1219",
+    }
+    run_style = page.evaluate(
+        """() => {
+            const node = document.querySelector('.run-button');
+            const style = getComputedStyle(node);
+            return {background: style.backgroundColor, color: style.color};
+        }"""
+    )
+    assert run_style == {"background": "rgb(6, 59, 47)", "color": "rgb(110, 231, 183)"}
+    add_profile(page, "Theme Operator")
+    page.locator('[data-script="auto-fishing"][data-action="start"]').click()
+    expect(page.locator("#lock-count")).to_have_text("1")
+    expect(page.locator("#lock-pill")).to_have_attribute("data-state", "locked")
+    page.locator("[data-stop-all]").click()
+    expect(page.locator("#lock-count")).to_have_text("0")
+    expect(page.locator("#lock-pill")).to_have_attribute("data-state", "free")
+    nav(page, "Live Console")
+    expect(page.locator("#console-panel")).to_be_visible()
+    assert errors == []
+
+
+def test_runner_mode_switch_config_reload_and_preservation(ui, controller):
+    page, errors = ui
+    add_profile(page, "Runner Operator")
+    profile_id = controller.profiles.load()["current_profile_id"]
+    store = controller.profiles.config_store(profile_id)
+    config = store.load()
+    config["chat_t_delay_ms"] = 444
+    store.save(config)
+    page.locator('[data-card="auto-fishing"] .runner-link').click()
+    expect(page.locator("#page-label")).to_contain_text("Runner")
+    page.locator("#runner-reload").click()
+    expect(page.locator("#toasts")).to_contain_text("dimuat ulang")
+    nav(page, "Config Editor")
+    expect(page.locator('[name="chat_t_delay_ms"]')).to_have_value("444")
+    page.locator('[name="chat_t_delay_ms"]').fill("555")
+    page.get_by_role("button", name="Save Config").click()
+    expect(page.locator("#config-unsaved")).to_be_empty()
+    assert store.load()["chat_t_delay_ms"] == 555
+    assert (controller.root / "profiles" / profile_id / "config.json").exists()
+    assert any(
+        profile["id"] == profile_id for profile in controller.profiles.load()["profiles"]
+    )
+    page.goto(page.url.split("#")[0] + "#runner/auto-fishing")
+    expect(page.locator("h1")).to_have_text("Auto Fishing")
+    captured = []
+
+    def handle(route):
+        try:
+            body = route.request.post_data_json or {}
+        except Exception:
+            body = {}
+        if body.get("operation") == "start":
+            captured.append(body.get("payload", {}))
+        route.continue_()
+
+    page.route("**/api", handle)
+    page.locator("#runner-mode").select_option("bait")
+    page.locator('[data-runner-action="start"]').click()
+    expect(page.locator("#toasts")).to_contain_text("Run diminta")
+    assert captured and captured[-1]["script_id"] == "auto-fishing"
+    assert captured[-1]["mode"] == "bait"
+    page.unroute("**/api")
+    controller.invoke("stop", {"script_id": "auto-fishing"})
+    assert errors == []
+
+
 def test_dashboard_restart_switch_persists_and_recovers_from_save_failure(ui, controller):
     page, errors = ui
     toggle = page.get_by_role("switch", name="Auto-restart Auto Fishing", exact=True)
@@ -140,14 +228,19 @@ raise SystemExit(7)
     )
     crash_id = controller.registry.add({"name": "QA Crash"}, crash_source)["id"]
     page.screenshot(path=str(ARTIFACTS / "dashboard-empty.png"), full_page=True)
+    expect(page.locator("#console-panel")).to_have_count(0)
     page.locator('[data-script="auto-fishing"][data-action="start"]').click()
     expect(page.locator("#toasts")).to_contain_text("Masuk ke profil")
     add_profile(page, "QA Operator")
     page.locator('[data-script="auto-fishing"][data-action="start"]').click()
     page.locator(f'[data-script="{wait_id}"][data-action="start"]').click()
     expect(page.locator("#active-total")).to_have_text("2")
-    expect(page.locator("#log-output")).to_contain_text("Config dimuat")
+    expect(page.locator("#lock-count")).to_have_text("1")
+    expect(page.locator("#session-banner")).to_be_visible()
     page.screenshot(path=str(ARTIFACTS / "dashboard-running.png"), full_page=True)
+    nav(page, "Live Console")
+    expect(page.locator("#log-output")).to_contain_text("Config dimuat")
+    nav(page, "Dashboard")
     first_id = controller.profiles.load()["current_profile_id"]
     first_pid = controller.manager.snapshot()["states"]["auto-fishing"]["pid"]
     page.get_by_role("button", name="Restart Auto Fishing", exact=True).click()
@@ -156,6 +249,17 @@ raise SystemExit(7)
         "() => document.querySelector('[data-card=\"auto-fishing\"]').dataset.state === 'running'"
     )
     assert controller.manager.snapshot()["states"]["auto-fishing"]["pid"] != first_pid
+    page.locator('[data-card="auto-fishing"] .runner-link').click()
+    expect(page.locator("#page-label")).to_contain_text("Runner")
+    expect(page.locator("#runner-mode")).to_be_visible()
+    expect(page.locator("#runner-log")).to_contain_text("Config dimuat")
+    expect(page.locator('[data-runner-action="pause"]')).to_be_enabled()
+    page.locator('[data-runner-action="pause"]').click()
+    expect(page.locator('[data-runner-action="resume"]')).to_be_enabled()
+    page.locator('[data-runner-action="resume"]').click()
+    expect(page.locator('[data-runner-action="pause"]')).to_be_enabled()
+    page.locator(".back-link").click()
+    expect(page.locator("#active-total")).to_have_text("2")
     page.locator("[data-stop-all]").click()
     expect(page.locator("#active-total")).to_have_text("0")
     nav(page, "Config Editor")
@@ -243,6 +347,7 @@ raise SystemExit(7)
     page.locator("#motion-setting").check()
     page.locator("#quick-search").click()
     expect(page.locator("#script-search")).to_be_focused()
+    nav(page, "Live Console")
     page.locator("#expand-console").click()
     expect(page.locator("#expand-console")).to_have_attribute("aria-expanded", "true")
     page.locator("#expand-console").click()
@@ -262,6 +367,8 @@ raise SystemExit(7)
                 "checks": [
                     "local sign in",
                     "multi-process run",
+                    "single-script lock banner",
+                    "runner pause/resume",
                     "restart PID",
                     "stop all",
                     "form/JSON validation",
@@ -284,7 +391,7 @@ raise SystemExit(7)
 def test_responsive_all_pages_and_keyboard(ui):
     page, errors = ui
     results = []
-    for width, height in ((1380, 960), (1024, 768), (390, 844)):
+    for width, height in ((1380, 960), (1280, 720), (1024, 768), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         for page_id, title in (
             ("dashboard", "Dashboard"),
@@ -293,6 +400,7 @@ def test_responsive_all_pages_and_keyboard(ui):
             ("accounts", "Account & Profiles"),
             ("settings", "Settings / Build"),
             ("console", "Live Console"),
+            ("runner/auto-fishing", "Auto Fishing"),
         ):
             page.goto(page.url.split("#")[0] + "#" + page_id)
             expect(page.locator("h1")).to_have_text(title)

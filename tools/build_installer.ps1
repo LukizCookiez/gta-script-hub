@@ -114,11 +114,12 @@ if ($SignCertificatePfx) {
     $signTool = Resolve-CodeSignTool
 }
 $versionFile = Join-Path $projectRoot 'launcher\version.py'
-$versionMatch = [regex]::Match((Get-Content -LiteralPath $versionFile -Raw), '(?m)^APP_VERSION\s*=\s*["''](?<version>\d+\.\d+\.\d+)["'']\s*$')
+$versionMatch = [regex]::Match((Get-Content -LiteralPath $versionFile -Raw), '(?m)^APP_VERSION\s*=\s*["''](?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)["'']\s*$')
 if (-not $versionMatch.Success) {
-    throw 'launcher/version.py must define APP_VERSION as a three-part numeric string (for example, "1.0.0").'
+    throw 'launcher/version.py must define APP_VERSION as SemVer X.Y.Z or X.Y.Z-prerelease.'
 }
 $appVersion = $versionMatch.Groups['version'].Value
+$numericVersion = ($appVersion -split '[-+]', 2)[0]
 if (-not $SkipAppBuild) {
     Push-Location $projectRoot
     $savedSignPfx = $env:SIGN_CERT_PFX
@@ -164,7 +165,7 @@ $WebView2BootstrapperPath = (Resolve-Path -LiteralPath $WebView2BootstrapperPath
 $webViewSignature = Assert-TrustedPublisher $WebView2BootstrapperPath 'Microsoft Corporation'
 $runtimeHash = (Get-FileHash -LiteralPath $WebView2BootstrapperPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $installerPath = Join-Path $releaseDirectory "GTA-Script-Hub-Setup-$appVersion.exe"
-$compilerOutput = & $compiler "/DAppVersion=$appVersion" "/DAppExecutable=$appExecutable" "/DWebView2Bootstrapper=$WebView2BootstrapperPath" "/DReleaseDirectory=$releaseDirectory" (Join-Path $PSScriptRoot 'installer.iss')
+$compilerOutput = & $compiler "/DAppVersion=$appVersion" "/DNumericVersion=$numericVersion" "/DAppExecutable=$appExecutable" "/DWebView2Bootstrapper=$WebView2BootstrapperPath" "/DReleaseDirectory=$releaseDirectory" (Join-Path $PSScriptRoot 'installer.iss')
 $compilerExitCode = $LASTEXITCODE
 $compilerOutput | ForEach-Object { Write-Host $_ }
 if ($compilerExitCode -ne 0) { throw "Inno Setup compilation failed with exit code $compilerExitCode." }
@@ -180,7 +181,9 @@ if ($signTool) {
 }
 $installerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $signingStatus = if ($signTool) { 'Signed' } else { 'Unsigned' }
-"$installerHash  $(Split-Path -Leaf $installerPath)" | Set-Content -LiteralPath (Join-Path $releaseDirectory 'SHA256SUMS') -Encoding ASCII
+$checksumPath = Join-Path $releaseDirectory 'SHA256SUMS'
+"$installerHash  $(Split-Path -Leaf $installerPath)" | Set-Content -LiteralPath $checksumPath -Encoding ASCII
+Copy-Item -LiteralPath $checksumPath -Destination (Join-Path $releaseDirectory 'SHA256SUMS.txt') -Force
 [ordered]@{
     app_version = $appVersion
     app_build_performed = -not [bool]$SkipAppBuild
