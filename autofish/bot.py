@@ -1,4 +1,4 @@
-"""State machine bot memancing (template matching, tanpa OCR)."""
+"""State machine bot memancing dengan deteksi struktural dan profil kalibrasi."""
 
 from __future__ import annotations
 
@@ -8,11 +8,25 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import winput
+from .calibration import find_profile, point_from_profile
 from .config import DEFAULT_CONFIG as DEFAULT_CONFIG
-from .vision import match_variants, read_template, rel_map, scaled_variants, to_gray
-
-# Semua koordinat template/ROI diukur pada frame referensi 1918x1078.
-REF_W, REF_H = 1918, 1078
+from .geometry import (
+    BAIT_FALLBACK,
+    REF_H,
+    REF_W,
+    USE_FALLBACK,
+    aspect_bucket,
+    normalize_widescreen,
+)
+from .vision import (
+    detect_inventory_layout,
+    match_in_cells,
+    match_variants,
+    read_template,
+    rel_map,
+    scaled_variants,
+    to_gray,
+)
 
 ROIS = {
     "bar": (0.300, 0.790, 0.520, 0.875),  # judul bar MEMANCING / IKAN MENGGIGIT!
@@ -22,17 +36,14 @@ ROIS = {
     "use": (0.450, 0.380, 0.700, 0.660),  # tombol menu merah "Gunakan"
 }
 
-# Kotak chat input (untuk tahu apakah chat masih terbuka saat mengulang).
 CHAT_X = (0.031, 0.407)
 CHAT_INTERIOR_Y = (0.219, 0.245)
 CHAT_TOP_Y = (0.2075, 0.2165)
 CHAT_BOTTOM_Y = (0.2465, 0.2565)
 
-# Offset titik klik sel umpan dari pojok kiri-atas template label (skala REF).
 BAIT_DX, BAIT_DY = 50.0, 55.0
-# Koordinat cadangan bila template label / tombol tidak ditemukan (fraksi layar).
-FALLBACK_BAIT = (0.2853, 0.3636)
-FALLBACK_USE = (0.5881, 0.4981)
+FALLBACK_BAIT = BAIT_FALLBACK
+FALLBACK_USE = USE_FALLBACK
 
 
 @dataclass
@@ -46,6 +57,8 @@ class RunResult:
     failures: int = 0
     error: str | None = None
     cancelled: bool = False
+    overlay_path: str = ""
+    profile_key: str = ""
 
 
 class NullActuator:
@@ -78,15 +91,21 @@ class LiveActuator:
 
 
 class Bot:
-    IDLE, OPENING, INVENTORY, PENDING, CASTING, BITE, COOLDOWN = (
-        "IDLE",
-        "OPENING",
-        "INVENTORY",
-        "PENDING",
-        "CASTING",
-        "BITE",
-        "COOLDOWN",
-    )
+    IDLE = "IDLE"
+    OPEN_INV = "OPEN_INV"
+    LOCATE_ITEM = "LOCATE_ITEM"
+    CLICK_USE = "CLICK_USE"
+    CONFIRM_ACTION = "CONFIRM_ACTION"
+    WAIT_BITE = "WAIT_BITE"
+    BITE = "BITE"
+    RECAST = "RECAST"
+
+    # Alias kompatibilitas untuk kode/pengujian lama.
+    OPENING = OPEN_INV
+    INVENTORY = LOCATE_ITEM
+    PENDING = WAIT_BITE
+    CASTING = WAIT_BITE
+    COOLDOWN = RECAST
 
     def __init__(self, cfg: dict, actuator=None, clock=None, quiet=False, log=None):
         self.cfg = cfg
@@ -98,8 +117,17 @@ class Bot:
         self.quiet = quiet
         self._log = log or (lambda msg: print(msg, flush=True))
         self.client_origin = (0, 0)
+        self.latency_scale = 1.0
+        self.debug_sink = None
+        self.last_layout = None
+        self.last_bait_point = None
+        self.last_use_point = None
+        self._layout_ready = False
+        self.profile_key = None
+        self.profile_entry = None
 
         self.thr = float(cfg.get("match_threshold", 0.70))
+        self.struct_thr = max(0.50, min(0.60, self.thr))
 
         self.base = {
             "bar_memancing": read_template("bar_memancing"),
@@ -138,7 +166,6 @@ class Bot:
         self.t_delay = c.get("chat_t_delay_ms", 300) / 1000.0
         self.char_delay = c.get("chat_char_delay_ms", 130) / 1000.0
         self.enter_delay = c.get("chat_enter_delay_ms", 480) / 1000.0
-        # urutan tombol buka inventaris: T, "/", isi inventory_command, Enter
         self.open_seq = [("t", 0.0), ("/", self.t_delay)]
         for ch in str(c.get("inventory_command", "i") or ""):
             self.open_seq.append(("SPACE" if ch == " " else ch, self.char_delay))
@@ -173,6 +200,7 @@ class Bot:
         self.last_press = -10.0
         self.last_bar = -10.0
         self.last_bite = -10.0
+        self.bar_stage = "pending"
 
         self.actions = []
         self.press_log = []
@@ -185,7 +213,7 @@ class Bot:
         self.stopped = False
         self.stop_ok = True
         self.stop_reason = ""
-        self.debug = {"ticks": 0}
+        self.debug = {"ticks": 0, "phase_changes": 0, "post_action_checks": 0}
         self.prepare(REF_W, REF_H)
 
     # ---- persiapan skala/resolusi --------------------------------------
@@ -211,6 +239,32 @@ class Bot:
         self.var_keys = {
             nm: scaled_variants(t, self.sx, self.sy) for nm, t in self.base_keys.items()
         }
+        self._layout_ready = False
+        self.last_layout = None
+        found = find_profile(
+            self.cfg.get("calibration_profiles"),
+            self.W,
+            self.H,
+            self.cfg.get("widescreen", "auto"),
+        )
+        if found:
+            self.profile_key, self.profile_entry = found
+        else:
+            self.profile_key, self.profile_entry = None, None
+
+    @property
+    def aspect_bucket(self) -> str:
+        return aspect_bucket(self.W, self.H)
+
+    def _layout(self, gray: np.ndarray):
+        if self._layout_ready:
+            return self.last_layout
+        self._layout_ready = True
+        if gray.size == 0 or not bool(gray.any()):
+            self.last_layout = None
+        else:
+            self.last_layout = detect_inventory_layout(gray)
+        return self.last_layout
 
     # ---- log ----------------------------------------------------------
     def log(self, msg: str):
@@ -221,6 +275,7 @@ class Bot:
         if phase != self.phase:
             self.phase = phase
             self.phase_time = now
+            self.debug["phase_changes"] += 1
             if msg:
                 self.log(msg)
 
@@ -307,7 +362,6 @@ class Bot:
         self.last_failure = reason
         self.log("Gagal (%dx): %s" % (self.cycle_failures, reason))
         self.set_phase(self.IDLE, now)
-        # tunggu fail_pause sebelum siklus berikutnya
         self.phase_time = now - self.idle_delay + self.fail_pause
 
     # ---- mini-game -----------------------------------------------------
@@ -326,7 +380,6 @@ class Bot:
                 % (key, self.catches + 1, self.key_presses)
             )
         elif now - self.last_press >= self.retry_same:
-            # tombol belum berganti -> kemungkinan tekanan sebelumnya tidak masuk
             self._press(key, now)
             self.log("Tekan ulang [ %s ] (belum berganti)" % key)
 
@@ -334,7 +387,8 @@ class Bot:
     def _begin_cycle(self, now: float):
         self.cycle_count += 1
         self.attempts = 0
-        self.set_phase(self.OPENING, now)
+        self.bar_stage = "pending"
+        self.set_phase(self.OPEN_INV, now)
         self.open_idx = 0
         self.open_wait = False
         self.stage_time = now
@@ -343,12 +397,17 @@ class Bot:
             % (self.cycle_count, self.cfg.get("inventory_command", "i"))
         )
 
+    def _inventory_anchor(self, gray: np.ndarray) -> bool:
+        layout = self._layout(gray)
+        if layout is not None and layout.is_valid():
+            return True
+        return self._match_title(gray) is not None
+
     def _opening_step(self, now: float, gray: np.ndarray):
-        # fase tunggu panel (setelah Enter)
         if self.open_wait:
-            if self._match_title(gray) is not None:
+            if self._inventory_anchor(gray):
                 self.set_phase(
-                    self.INVENTORY, now, "Inventaris terbuka -> klik Cacing + Gunakan"
+                    self.LOCATE_ITEM, now, "Inventaris terbuka -> klik Cacing + Gunakan"
                 )
                 self.inv_title_seen = now
                 self.inv_step = "BAIT"
@@ -357,7 +416,7 @@ class Bot:
                 self.inv_use_point = None
                 self.inv_use_retries = 0
                 return
-            if now - self.stage_time >= self.open_timeout:
+            if now - self.stage_time >= self.open_timeout * self.latency_scale:
                 self.attempts += 1
                 if self.attempts >= self.open_attempts:
                     self._fail_cycle(
@@ -381,14 +440,12 @@ class Bot:
                 self.stage_time = now
             return
 
-        # jeda setelah ESC sebelum mengetik ulang
         if self.open_idx < 0:
             if now - self.stage_time >= self.reset_delay:
                 self.open_idx = 0
                 self.stage_time = now
             return
 
-        # kirim tombol berikutnya sesuai jadwal
         if self.open_idx < len(self.open_seq):
             key, delay = self.open_seq[self.open_idx]
             if now - self.stage_time >= delay:
@@ -400,6 +457,20 @@ class Bot:
 
     # ---- inventaris ----------------------------------------------------
     def _locate_bait(self, gray: np.ndarray):
+        layout = self._layout(gray)
+        if layout is not None and layout.cells:
+            matches = match_in_cells(gray, layout.cells, self.base["bait"])
+            if matches:
+                ranked = sorted(matches, key=lambda item: item[0], reverse=True)
+                best = ranked[0]
+                second = ranked[1][0] if len(ranked) > 1 else 0.0
+                if best[0] >= self.struct_thr and best[0] - second >= 0.03:
+                    x, y, w, h = layout.cells[best[1]]
+                    return x + w / 2.0, y + h / 2.0, best[0]
+        if self.profile_entry is not None:
+            point = point_from_profile(self.profile_entry, "bait", self.W, self.H)
+            if point is not None:
+                return point[0], point[1], 0.82
         m = self._match(gray, "bait", self.var["bait"])
         if m is not None:
             x = m["x"] + BAIT_DX * self.sx * m["f"]
@@ -413,6 +484,14 @@ class Bot:
         return cell[0] * self.W, cell[1] * self.H, 0.0
 
     def _locate_use(self, gray: np.ndarray):
+        layout = self._layout(gray)
+        if layout is not None and len(layout.buttons) >= 2:
+            x, y, w, h = layout.buttons[1]
+            return x + w / 2.0, y + h / 2.0, 0.82
+        if self.profile_entry is not None:
+            point = point_from_profile(self.profile_entry, "use", self.W, self.H)
+            if point is not None:
+                return point[0], point[1], 0.82
         m = self._match(gray, "use", self.var["use"])
         if m is not None:
             return m["x"] + m["w"] / 2.0, m["y"] + m["h"] / 2.0, m["score"]
@@ -424,28 +503,34 @@ class Bot:
         if self.inv_step == "BAIT":
             x, y, sc = self._locate_bait(gray)
             self.act.click(x, y)
+            self.last_bait_point = (x, y)
             if sc:
                 self.log("Klik Cacing di (%d, %d) skor %.2f" % (int(x), int(y), sc))
             self.inv_step = "USE"
             self.inv_step_time = now
+            self.set_phase(self.CLICK_USE, now)
         elif self.inv_step == "USE":
             if now - self.inv_step_time >= self.bait_delay:
                 x, y, sc = self._locate_use(gray)
                 self.act.click(x, y)
+                self.last_use_point = (x, y)
                 self.inv_use_point = (x, y)
                 self.inv_use_clicked = True
+                self.debug["post_action_checks"] += 1
                 self.inv_step = "WAIT_CLOSE"
                 self.inv_step_time = now
+                self.set_phase(self.CONFIRM_ACTION, now)
                 if sc:
                     self.log(
                         "Klik Gunakan di (%d, %d) skor %.2f" % (int(x), int(y), sc)
                     )
         elif self.inv_step == "WAIT_CLOSE":
-            if now - self.inv_step_time >= self.use_retry:
-                if self.inv_use_retries < 2:
+            if now - self.inv_step_time >= self.use_retry * self.latency_scale:
+                if self.inv_use_retries < 2 and self.inv_use_point is not None:
                     self.inv_use_retries += 1
                     self.act.click(self.inv_use_point[0], self.inv_use_point[1])
                     self.inv_step_time = now
+                    self.debug["post_action_checks"] += 1
                     self.log(
                         "Panel belum tertutup -> klik Gunakan lagi (%d)"
                         % self.inv_use_retries
@@ -456,52 +541,42 @@ class Bot:
                     )
 
     # ---- satu tick -----------------------------------------------------
-    async def tick(self, now: float, frame: np.ndarray):
-        if self.stopped:
-            return
-        self.debug["ticks"] += 1
-        H, W = frame.shape[:2]
-        if (W, H) != (self.W, self.H):
-            self.prepare(W, H)
-        gray = to_gray(frame)
+    def _process(self, now: float, gray: np.ndarray):
         phase = self.phase
 
-        # 1) prompt tombol (respons tercepat; dicek di semua fase)
         key, score = self._match_key(gray)
         if key:
             self._on_key_prompt(now, key, score)
             return
 
-        if phase == self.OPENING:
+        if phase == self.OPEN_INV:
             self._opening_step(now, gray)
             return
 
-        # 2) bar MEMANCING / IKAN MENGGIGIT
-        if phase == self.PENDING:
+        if phase == self.WAIT_BITE:
             bar = self._match_bar(gray)
-            if bar == "mem":
-                self.last_bar = now
-                self.set_phase(self.CASTING, now, "Menunggu ikan (bar MEMANCING)")
-            elif bar == "bite":
-                self.last_bar = now
-                self.last_bite = now
-                self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
-            elif now - self.phase_time > self.pending_timeout:
-                self._fail_cycle(
-                    now, "bar MEMANCING tidak muncul setelah umpan dipakai"
-                )
-            return
-
-        if phase == self.CASTING:
-            bar = self._match_bar(gray)
-            if bar == "mem":
-                self.last_bar = now
-            elif bar == "bite":
-                self.last_bar = now
-                self.last_bite = now
-                self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
-            elif now - self.last_bar > self.cast_loss:
-                self._fail_cycle(now, "bar MEMANCING hilang tanpa ikan menggigit")
+            if self.bar_stage == "pending":
+                if bar == "mem":
+                    self.last_bar = now
+                    self.bar_stage = "casting"
+                    self.log("Menunggu ikan (bar MEMANCING)")
+                elif bar == "bite":
+                    self.last_bar = now
+                    self.last_bite = now
+                    self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
+                elif now - self.phase_time > self.pending_timeout * self.latency_scale:
+                    self._fail_cycle(
+                        now, "bar MEMANCING tidak muncul setelah umpan dipakai"
+                    )
+            else:
+                if bar == "mem":
+                    self.last_bar = now
+                elif bar == "bite":
+                    self.last_bar = now
+                    self.last_bite = now
+                    self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
+                elif now - self.last_bar > self.cast_loss * self.latency_scale:
+                    self._fail_cycle(now, "bar MEMANCING hilang tanpa ikan menggigit")
             return
 
         if phase == self.BITE:
@@ -514,31 +589,30 @@ class Bot:
                 self.cycle_failures = 0
                 self.cur_key = None
                 self.set_phase(
-                    self.COOLDOWN, now, "Mini-game selesai (total %d)" % self.catches
+                    self.RECAST, now, "Mini-game selesai (total %d)" % self.catches
                 )
             return
 
-        if phase == self.COOLDOWN:
+        if phase == self.RECAST:
             if now - self.phase_time >= self.after_catch:
                 self.set_phase(self.IDLE, now)
             return
 
-        # 3) fase inventaris
-        if phase == self.INVENTORY:
-            if self._match_title(gray) is not None:
+        if phase in (self.LOCATE_ITEM, self.CLICK_USE, self.CONFIRM_ACTION):
+            if self._inventory_anchor(gray):
                 self.inv_title_seen = now
                 self._inventory_step(now, gray)
                 return
             if now - self.inv_title_seen >= 0.15:
                 if self.inv_use_clicked:
+                    self.bar_stage = "pending"
                     self.set_phase(
-                        self.PENDING, now, "Umpan dipakai -> menunggu bar MEMANCING"
+                        self.WAIT_BITE, now, "Umpan dipakai -> menunggu bar MEMANCING"
                     )
                 else:
                     self._fail_cycle(now, "inventaris tertutup sebelum umpan dipakai")
             return
 
-        # 4) IDLE -> mulai siklus baru
         if phase == self.IDLE:
             if not self.cfg.get("cast_enabled", True):
                 return
@@ -552,3 +626,33 @@ class Bot:
                 )
                 return
             self._begin_cycle(now)
+
+    async def tick(self, now: float, frame: np.ndarray):
+        if self.stopped:
+            return
+        self.debug["ticks"] += 1
+        H, W = frame.shape[:2]
+        if (W, H) != (self.W, self.H):
+            self.prepare(W, H)
+        gray = to_gray(frame)
+        self._layout_ready = False
+        self.last_layout = None
+        previous_phase = self.phase
+        self._process(now, gray)
+        if self.debug_sink is not None and (
+            self.phase != previous_phase or self._layout_ready
+        ):
+            info = {
+                "phase": self.phase,
+                "layout": self.last_layout,
+                "bait": self.last_bait_point,
+                "use": self.last_use_point,
+                "rois": self.roi,
+                "W": self.W,
+                "H": self.H,
+            }
+            try:
+                self.debug_sink(frame, gray, info)
+            except Exception as exc:
+                self.debug_sink = None
+                self.log("Overlay debug dinonaktifkan: %s" % exc)

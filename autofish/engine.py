@@ -3,18 +3,21 @@
 run_fishing(cfg=None, ...)    siklus lengkap: buka tas, pakai umpan, mini-game
 run_inventory(cfg=None, ...)  hanya buka tas + pakai umpan lalu selesai
 run_minigame(cfg=None, ...)   hanya mini-game (casting manual)
+run_calibration(...)          kalibrasi frame -> profil + overlay debug
 run_replay(folder, cfg, ...)  uji offline dari folder frame
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import time
 
 from . import winput
 from .bot import Bot, NullActuator, RunResult
 from .config import load_config
+from .pacing import AdaptivePacer
 from .vision import ReplaySource, ScreenSource
 
 
@@ -24,6 +27,49 @@ def _stamp(msg: str) -> str:
 
 def _logger(log):
     return log or (lambda msg: print(msg, flush=True))
+
+
+def _overlay_enabled(cfg) -> bool:
+    return bool(cfg.get("debug_overlay", False)) or os.environ.get(
+        "GTA_HUB_DEBUG_OVERLAY"
+    ) == "1"
+
+
+def _make_debug_sink(cfg, log):
+    if not _overlay_enabled(cfg):
+        return None
+    from .calibration import save_debug_overlay
+
+    last = [0.0]
+
+    def sink(frame, gray, info):
+        now = time.monotonic()
+        if last[0] and now - last[0] < 1.0:
+            return
+        last[0] = now
+        try:
+            path = save_debug_overlay(
+                frame,
+                layout=info.get("layout"),
+                bait_px=info.get("bait"),
+                use_px=info.get("use"),
+                lines=[
+                    "fase=%s %sx%s"
+                    % (info.get("phase"), info.get("W"), info.get("H"))
+                ],
+                rois=info.get("rois"),
+            )
+            log(_stamp("Overlay debug: %s" % path))
+        except Exception as exc:
+            log(_stamp("Overlay debug gagal: %r" % exc))
+
+    return sink
+
+
+def _pacer_for(cfg):
+    if not cfg.get("adaptive_pacing", True):
+        return None
+    return AdaptivePacer(cfg, clock=time.monotonic)
 
 
 class StatusPump:
@@ -84,6 +130,10 @@ async def _run_live_loop(
     mode, cfg, log, stop_event, pause_event, on_event, src
 ) -> RunResult:
     bot = Bot(cfg, log=log)
+    sink = _make_debug_sink(cfg, log)
+    if sink is not None:
+        bot.debug_sink = sink
+    pacer = _pacer_for(cfg)
     toggle_name = cfg.get("hotkey_toggle", "F8")
     quit_name = cfg.get("hotkey_quit", "F10")
     try:
@@ -155,6 +205,7 @@ async def _run_live_loop(
         prev_quit = qt
 
         paused = bool(bot.paused or (pause_event is not None and pause_event.is_set()))
+        work = 0.0
         if not paused:
             rect = winput.foreground_game_rect(targets)
             if rect is None:
@@ -171,9 +222,14 @@ async def _run_live_loop(
                 continue
             focus_warned = False
             try:
+                work_started = time.monotonic()
                 frame = src.grab_frame(rect)
                 bot.client_origin = (rect[0], rect[1])
                 await bot.tick(time.monotonic(), frame)
+                work = max(0.0, time.monotonic() - work_started)
+                if pacer is not None:
+                    pacer.observe(work)
+                    bot.latency_scale = pacer.timeout_scale
                 tick_errors = 0
             except Exception as exc:
                 log(_stamp("error tick: %r" % exc))
@@ -186,7 +242,7 @@ async def _run_live_loop(
             pump(bot, True, False)
         else:
             pump(bot, None, True)
-        await asyncio.sleep(0.004)
+        await asyncio.sleep(pacer.delay(work) if pacer is not None else 0.004)
 
     pump(bot, None, paused, force=True)
     if cfg.get("beep_on_stop", True):
@@ -207,6 +263,7 @@ async def _run_live_loop(
         presses=bot.key_presses,
         failures=bot.cycle_failures,
         cancelled=cancelled,
+        profile_key=bot.profile_key or "",
     )
 
 
@@ -223,6 +280,10 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
     cfg = dict(cfg)
     cfg["cast_enabled"] = False
     bot = Bot(cfg, log=log)
+    sink = _make_debug_sink(cfg, log)
+    if sink is not None:
+        bot.debug_sink = sink
+    pacer = _pacer_for(cfg)
     targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
     timeout = cfg.get("inventory_timeout_ms", 20000) / 1000.0
     quit_name = cfg.get("hotkey_quit", "F10")
@@ -274,10 +335,16 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             await asyncio.sleep(0.1)
             continue
         focus_warned = False
+        work = 0.0
         try:
+            work_started = time.monotonic()
             frame = src.grab_frame(rect)
             bot.client_origin = (rect[0], rect[1])
             await bot.tick(time.monotonic(), frame)
+            work = max(0.0, time.monotonic() - work_started)
+            if pacer is not None:
+                pacer.observe(work)
+                bot.latency_scale = pacer.timeout_scale
             tick_errors = 0
         except Exception as exc:
             log(_stamp("error tick: %r" % exc))
@@ -293,7 +360,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
         if bot.phase == bot.IDLE and bot.cycle_failures > 0:
             reason = bot.last_failure or "gagal membuka inventaris / memakai umpan"
             break
-        await asyncio.sleep(0.004)
+        await asyncio.sleep(pacer.delay(work) if pacer is not None else 0.004)
 
     if ok:
         log(_stamp("Selesai: " + reason))
@@ -370,14 +437,106 @@ def run_inventory(
     )
 
 
-async def run_replay(folder: str, cfg: dict, dt: float = 0.1, verbose: bool = True):
+def run_calibration(
+    cfg=None,
+    *,
+    config_file=None,
+    log=None,
+    stop_event=None,
+    frame=None,
+    out_dir=None,
+    widescreen=None,
+) -> RunResult:
+    """Ambil frame (atau pakai frame langsung), simpan profil + overlay PNG."""
+    log = _logger(log)
+    cfg = dict(cfg) if cfg is not None else load_config(config_file, log=log)
+    stop_event = stop_event or threading.Event()
+    from .calibrator import calibrate_frame
+
+    captured = frame
+    if captured is None:
+        winput.enable_dpi_awareness()
+        targets = [
+            str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])
+        ]
+        src = ScreenSource()
+        try:
+            warned = False
+            while not stop_event.is_set():
+                rect = winput.foreground_game_rect(targets)
+                if rect is None:
+                    if not warned:
+                        log(
+                            _stamp(
+                                "Menunggu jendela game aktif (sekarang: %s)"
+                                % winput.foreground_process_name()
+                            )
+                        )
+                        warned = True
+                    time.sleep(0.1)
+                    continue
+                captured = src.grab_frame(rect)
+                break
+        finally:
+            src.close()
+    if captured is None:
+        reason = "kalibrasi dibatalkan"
+        log(_stamp("Gagal: " + reason))
+        return RunResult(mode="calibrate", ok=False, reason=reason, cancelled=True)
+    try:
+        result = calibrate_frame(
+            cfg,
+            captured,
+            widescreen=widescreen,
+            config_path=config_file,
+            out_dir=out_dir,
+            log=log,
+        )
+    except Exception as exc:
+        log(_stamp("Kalibrasi gagal: %s" % exc))
+        return RunResult(mode="calibrate", ok=False, reason=str(exc))
+    bait, use = result["bait"], result["use"]
+    reason = "profil %s %s" % (
+        result["key"],
+        "disimpan" if result["config_path"] else "siap",
+    )
+    log(_stamp("Kalibrasi selesai: " + reason))
+    log(
+        _stamp(
+            "Titik: umpan=(%.0f, %.0f) gunakan=(%.0f, %.0f) sel=%d"
+            % (bait[0], bait[1], use[0], use[1], len(result["layout"].cells))
+        )
+    )
+    if result["overlay_path"]:
+        log(_stamp("Overlay debug: %s" % result["overlay_path"]))
+    return RunResult(
+        mode="calibrate",
+        ok=True,
+        reason=reason,
+        profile_key=result["key"],
+        overlay_path=result["overlay_path"] or "",
+    )
+
+
+async def run_replay(
+    folder: str,
+    cfg: dict,
+    dt: float = 0.1,
+    verbose: bool = True,
+    *,
+    overlay=None,
+    overlay_dir=None,
+):
     """Uji offline dari folder frame; mengembalikan Bot (untuk diperiksa tes)."""
+    from .calibration import save_debug_overlay
+
     src = ReplaySource(folder)
     bot = Bot(cfg, quiet=True)
     bot.act = NullActuator(bot)
     t0 = 0.0
     bot.clock = lambda: t0
     bot.phase_time = 0.0
+    overlay_on = _overlay_enabled(cfg) if overlay is None else bool(overlay)
     print("Replay %d frame %dx%d, dt=%.2fs" % (len(src.files), src.W, src.H, dt))
 
     prev_phase = None
@@ -385,10 +544,27 @@ async def run_replay(folder: str, cfg: dict, dt: float = 0.1, verbose: bool = Tr
         src.index = i
         now = i * dt
         t0 = now
-        await bot.tick(now, src.grab_frame())
+        frame = src.grab_frame()
+        await bot.tick(now, frame)
         if bot.phase != prev_phase:
             if verbose:
                 print("  t=%.2f -> %s" % (now, bot.phase))
+            if overlay_on:
+                path = save_debug_overlay(
+                    frame,
+                    layout=bot.last_layout,
+                    bait_px=bot.last_bait_point,
+                    use_px=bot.last_use_point,
+                    lines=[
+                        "replay t=%.2f fase=%s %dx%d"
+                        % (now, bot.phase, src.W, src.H)
+                    ],
+                    rois=bot.roi,
+                    out_dir=overlay_dir,
+                    name="replay_%04d_%s" % (i, bot.phase.lower()),
+                )
+                if verbose:
+                    print("  overlay: %s" % path)
             prev_phase = bot.phase
         if bot.stopped:
             break

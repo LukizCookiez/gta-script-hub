@@ -28,7 +28,14 @@ def log_line(message: str, log=print) -> None:
 
 
 def run(
-    config_path: Path, stop_path: Path, mode: str, *, runners=None, log=None
+    config_path: Path,
+    stop_path: Path,
+    mode: str,
+    *,
+    runners=None,
+    log=None,
+    calibrate: bool = False,
+    widescreen=None,
 ) -> int:
     from launcher.config_store import ConfigStore
 
@@ -44,6 +51,21 @@ def run(
     if stop.is_set():
         log("[OK] Dihentikan sebelum engine mulai.")
         return 0
+    if calibrate:
+        from .engine import run_calibration
+
+        result = run_calibration(
+            config,
+            config_file=config_path,
+            stop_event=stop,
+            log=log,
+            widescreen=widescreen,
+        )
+        if result.cancelled:
+            log(f"[OK] Kalibrasi dihentikan: {result.reason}")
+            return 0
+        log(f"[{'OK' if result.ok else 'ERROR'}] Kalibrasi selesai: {result.reason}")
+        return 0 if result.ok else 1
     if mode == "selftest":
         from .diagnostics import selftest
 
@@ -70,9 +92,34 @@ def main() -> int:
         description="Auto Fishing worker for gta-script-hub"
     )
     parser.add_argument("--config", required=True, type=Path)
-    parser.add_argument("--stop-file", required=True, type=Path)
+    parser.add_argument("--stop-file", type=Path)
     parser.add_argument(
         "--mode", default="full", choices=("full", "bait", "minigame", "selftest")
     )
+    parser.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="Ambil satu frame dari jendela game, simpan profil kalibrasi dan overlay debug.",
+    )
+    parser.add_argument(
+        "--widescreen",
+        choices=("auto", "on", "off"),
+        default=None,
+        help="Paksa status widescreen saat kalibrasi (default: ikuti config).",
+    )
     args = parser.parse_args()
-    return run(args.config, args.stop_file, args.mode)
+    if not args.calibrate and args.stop_file is None:
+        parser.error("--stop-file wajib diisi kecuali dengan --calibrate")
+    stop_path = args.stop_file
+    if stop_path is None:
+        import os
+        import tempfile
+
+        stop_path = Path(tempfile.gettempdir()) / ("_autofish_%d.stop" % os.getpid())
+    return run(
+        args.config,
+        stop_path,
+        args.mode,
+        calibrate=args.calibrate,
+        widescreen=args.widescreen,
+    )

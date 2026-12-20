@@ -40,3 +40,15 @@ def config_path() -> Path:
         if snapshot
         else bundle_dir() / "data" / "autofish-config.json"
     )
+
+
+def debug_dir() -> Path:
+    override = os.environ.get("GTA_HUB_DEBUG_DIR")
+    if override:
+        folder = Path(override).resolve()
+    else:
+        from launcher.paths import data_dir
+
+        folder = data_dir() / "debug" / "autofish"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.0: Auto Fishing kompatibel resolusi dan widescreen
+
+- Auto Fishing tidak lagi bergantung pada satu resolusi atau DPI: DPI awareness per-monitor-v2, klik dinormalisasi ke virtual desktop, geometri relatif, deteksi struktur inventaris dan tombol, serta profil kalibrasi per resolusi/aspect ratio/mode widescreen dengan fallback berlapis.
+- Kalibrasi baru melalui `scripts/auto_fish.py --calibrate [--widescreen auto|on|off]`; profil disimpan di `calibration_profiles` dan overlay debug PNG dapat ditulis untuk pemeriksaan.
+- Bot memakai state machine eksplisit dengan retry, timeout, verifikasi aksi, dan fail-safe. Target proses default mencakup `gta_sa.exe` dan `vmware.exe` agar dapat bekerja saat jendela VMware host berada di depan.
+- Pacing adaptif (`adaptive_pacing`), overlay debug (`debug_overlay`), mode `widescreen`, target proses, dan profil kalibrasi dapat diatur melalui Config Editor; validasi form dan JSON diperbarui.
+- Panduan kompatibilitas dan checklist uji manual tersedia di `docs/RESOLUTION_COMPATIBILITY.md`.
+- Installer Windows `GTA-Script-Hub-Setup-1.2.0.exe` dan aset rilis tetap memerlukan WebView2 (bootstrapper memerlukan internet bila runtime belum tersedia), belum ditandatangani sertifikat code-signing, dan dapat memunculkan peringatan SmartScreen. Data pengguna tetap disimpan di `%APPDATA%\gta-script-hub`. Pengujian manual di laptop pengguna dan VMware nyata belum dinyatakan lulus; checklist tersedia di `docs/RESOLUTION_COMPATIBILITY.md` dan `docs/CLIENT_TESTING.md`.
+
 ## v1.1.0: Command Hub dan rilis publik
 
 - Identitas Command Hub baru: logo dan ikon aplikasi untuk UI, executable, dan installer, serta sapaan sidebar `COMMAND HUB / SAMP`.

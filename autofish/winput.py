@@ -50,8 +50,13 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_EXTENDEDKEY = 0x0001
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 GA_ROOT = 2
 
@@ -153,17 +158,35 @@ def send_key(name: str, hold: float = 0.055):
         _send_input(up)
 
 
+def virtual_desktop_rect():
+    vx = int(user32.GetSystemMetrics(SM_XVIRTUALSCREEN))
+    vy = int(user32.GetSystemMetrics(SM_YVIRTUALSCREEN))
+    vw = int(user32.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+    vh = int(user32.GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    if vw <= 1 or vh <= 1:
+        vx, vy = 0, 0
+        vw = int(user32.GetSystemMetrics(0))
+        vh = int(user32.GetSystemMetrics(1))
+    return (vx, vy, vw, vh)
+
+
+def normalize_click(x: float, y: float, desktop_rect):
+    vx, vy, vw, vh = (float(v) for v in desktop_rect)
+    if vw <= 1 or vh <= 1:
+        return (0, 0)
+    nx = int(round((float(x) - vx) * 65535.0 / (vw - 1.0)))
+    ny = int(round((float(y) - vy) * 65535.0 / (vh - 1.0)))
+    return (max(0, min(65535, nx)), max(0, min(65535, ny)))
+
+
 def send_click(x: float, y: float, hold: float = 0.045):
-    sw = user32.GetSystemMetrics(0)
-    sh = user32.GetSystemMetrics(1)
-    nx = int(round(x * 65535 / max(1, sw - 1)))
-    ny = int(round(y * 65535 / max(1, sh - 1)))
+    nx, ny = normalize_click(x, y, virtual_desktop_rect())
     mv = INPUT(type=INPUT_MOUSE)
     mv.mi = MOUSEINPUT(
         dx=nx,
         dy=ny,
         mouseData=0,
-        dwFlags=MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+        dwFlags=MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
         time=0,
         dwExtraInfo=0,
     )
@@ -233,13 +256,27 @@ def key_down(vk: int) -> bool:
 
 
 def enable_dpi_awareness():
+    """Aktifkan Per-Monitor DPI Awareness V2 agar koordinat klik 1:1 piksel."""
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        set_context = user32.SetProcessDpiAwarenessContext
+        set_context.argtypes = (ctypes.c_void_p,)
+        set_context.restype = wt.BOOL
+        if set_context(ctypes.c_void_p(-4)):
+            return "per-monitor-v2"
     except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+        pass
+    try:
+        result = ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        if result == 0:
+            return "per-monitor"
+    except Exception:
+        pass
+    try:
+        if user32.SetProcessDPIAware():
+            return "system"
+    except Exception:
+        pass
+    return "unavailable"
 
 
 def beep(freq=880, ms=180):

@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
+from copy import deepcopy
 from pathlib import Path
 
+from .calibration import clean_profiles
 from .paths import asset_dir, config_path
 
 DEFAULT_CONFIG = {
-    "target_processes": ["gta_sa.exe"],
+    "target_processes": ["gta_sa.exe", "vmware.exe"],
     "hotkey_toggle": "F8",
     "hotkey_quit": "F10",
     "cast_enabled": True,
@@ -43,6 +45,10 @@ DEFAULT_CONFIG = {
     "max_failed_cycles": 4,
     "inventory_timeout_ms": 20000,
     "beep_on_stop": True,
+    "adaptive_pacing": True,
+    "widescreen": "auto",
+    "calibration_profiles": {},
+    "debug_overlay": False,
 }
 
 _INT_LIMITS = {
@@ -65,7 +71,8 @@ _INT_LIMITS = {
     "max_failed_cycles": (1, 50),
     "inventory_timeout_ms": (3000, 60000),
 }
-_BOOL_KEYS = ("cast_enabled", "beep_on_stop")
+_BOOL_KEYS = ("cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay")
+_WIDESCREEN_VALUES = ("auto", "on", "off")
 _HOTKEY_RE = re.compile(
     r"^(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9]|ALT|CTRL|SHIFT|SPACE|ENTER|ESC|TAB)$", re.I
 )
@@ -119,9 +126,7 @@ def _as_point(value):
 def normalize_config(raw, log=None) -> dict:
     """Bersihkan config pengguna: hanya kunci dikenal, tipe & rentang dijaga."""
     raw = raw if isinstance(raw, dict) else {}
-    cfg = {
-        k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULT_CONFIG.items()
-    }
+    cfg = {k: deepcopy(v) for k, v in DEFAULT_CONFIG.items()}
 
     for key in _BOOL_KEYS:
         if key in raw:
@@ -207,6 +212,25 @@ def normalize_config(raw, log=None) -> dict:
 
     cfg["bait_cell"] = _as_point(raw.get("bait_cell", cfg["bait_cell"]))
     cfg["use_button"] = _as_point(raw.get("use_button", cfg["use_button"]))
+
+    if "widescreen" in raw:
+        value = raw.get("widescreen")
+        text = value.strip().lower() if isinstance(value, str) else value
+        if isinstance(text, bool):
+            text = "on" if text else "off"
+        if isinstance(text, str) and text in _WIDESCREEN_VALUES:
+            cfg["widescreen"] = text
+        else:
+            _say(log, "config: widescreen tidak valid, pakai 'auto'")
+            cfg["widescreen"] = "auto"
+
+    if "calibration_profiles" in raw:
+        profiles = raw.get("calibration_profiles")
+        if not isinstance(profiles, dict):
+            _say(log, "config: calibration_profiles harus objek, pakai {}")
+            cfg["calibration_profiles"] = {}
+        else:
+            cfg["calibration_profiles"] = clean_profiles(profiles, log)
     return cfg
 
 

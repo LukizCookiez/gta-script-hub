@@ -772,8 +772,13 @@ function fishingFields(config) {
       "Koordinat Gunakan [x,y] atau null",
       JSON.stringify(cfg.use_button),
     ],
+    [
+      "calibration_profiles",
+      "Profil kalibrasi (JSON)",
+      JSON.stringify(cfg.calibration_profiles),
+    ],
   ];
-  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label></details>`;
+  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label></details>`;
 }
 
 function validateFishing(cfg) {
@@ -790,9 +795,18 @@ function validateFishing(cfg) {
       throw new Error(
         `autofish.${key}: isi bilangan bulat ${min} sampai ${max}.`,
       );
-  for (const key of ["cast_enabled", "beep_on_stop"])
+  for (const key of ["cast_enabled", "beep_on_stop", "adaptive_pacing", "debug_overlay"])
     if (typeof cfg[key] !== "boolean")
       throw new Error(`autofish.${key} harus boolean.`);
+  if (!["auto", "on", "off"].includes(cfg.widescreen))
+    throw new Error("autofish.widescreen harus auto, on, atau off.");
+  if (
+    !cfg.calibration_profiles ||
+    typeof cfg.calibration_profiles !== "object" ||
+    Array.isArray(cfg.calibration_profiles) ||
+    Object.keys(cfg.calibration_profiles).length > 64
+  )
+    throw new Error("autofish.calibration_profiles harus objek maksimal 64 profil.");
   if (
     typeof cfg.match_threshold !== "number" ||
     !Number.isFinite(cfg.match_threshold) ||
@@ -852,7 +866,7 @@ function readFishingForm(form) {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-    else if (["bait_cell", "use_button"].includes(key))
+    else if (["bait_cell", "use_button", "calibration_profiles"].includes(key))
       cfg[key] = JSON.parse(field.value);
     else if (field.type === "checkbox") cfg[key] = field.checked;
     else if (field.type === "number")
@@ -870,7 +884,7 @@ function syncFishingForm(form, cfg) {
     else
       field.value = ["target_processes", "key_pool"].includes(key)
         ? value.join(", ")
-        : ["bait_cell", "use_button"].includes(key)
+        : ["bait_cell", "use_button", "calibration_profiles"].includes(key)
           ? JSON.stringify(value)
           : value;
   }

@@ -1,6 +1,7 @@
 {
   "target_processes": [
-    "gta_sa.exe"
+    "gta_sa.exe",
+    "vmware.exe"
   ],
   "hotkey_toggle": "F8",
   "hotkey_quit": "F10",
@@ -33,5 +34,9 @@
   "fail_retry_delay_ms": 900,
   "max_failed_cycles": 4,
   "inventory_timeout_ms": 20000,
-  "beep_on_stop": true
+  "beep_on_stop": true,
+  "adaptive_pacing": true,
+  "widescreen": "auto",
+  "calibration_profiles": {},
+  "debug_overlay": false
 }
