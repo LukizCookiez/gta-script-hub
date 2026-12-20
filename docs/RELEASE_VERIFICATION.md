@@ -1,4 +1,4 @@
-# Verifikasi rilis beta 1.1.0
+# Verifikasi rilis
 
 ## Verifikasi lokal 1.3.0
 
@@ -13,12 +13,18 @@ Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64, venv loka
 | Metadata versi | `tools/version_info.txt` diregenerasi ke 1.3.0.0; `tests/test_version_metadata.py` lulus |
 | Changelog | Bagian v1.3.0 terbaca oleh `release_manifest.py` (20 poin, `required: false`) |
 
+### CI dan publikasi
+
+- Workflow `Checks` run 50664904475 (job `tests`) selesai dengan status `success` untuk commit `c7c6408`.
+- Workflow `Release` run 50664921838 (job `build` dan `release`) selesai dengan status `success` untuk tag `v1.3.0`.
+- Release publik `v1.3.0` terbit dengan aset `GTA-Script-Hub-Setup-1.3.0.exe`, `SHA256SUMS`, `SHA256SUMS.txt`, `build-info.json`, dan `update-manifest.json`. Manifest berisi `version: 1.3.0`, `required: false`, dan SHA-256 installer `6ffeccd0551818c6b75dcc100e95f4f11b9b7a3eb3c7da48a91d16e06d17254a`.
+- Release `v1.0.0`, `v1.1.0`, dan `v1.2.0` ditandai sebagai pre-release beta dengan judul `v1.x.0 (beta)`; `/releases/latest` menunjuk `v1.3.0`.
+
 ### Belum diverifikasi
 
 - Uji manual GTA SA dan VMware sesuai [RESOLUTION_COMPATIBILITY.md](RESOLUTION_COMPATIBILITY.md) belum dijalankan karena tidak ada sesi game atau VM di mesin ini.
-- Installer Inno Setup belum dibangun karena `ISCC.exe` tidak tersedia; `tools/verify_installer.ps1` dan `tools/verify_update_handoff.py` belum dijalankan.
+- Installer Inno Setup tidak dibangun di mesin lokal karena `ISCC.exe` tidak tersedia; build dan verifikasi installer berjalan di CI. `tools/verify_installer.ps1` dan `tools/verify_update_handoff.py` belum dijalankan lokal.
 - Build belum ditandatangani; jalur code-signing dengan sertifikat nyata belum diuji.
-- Run GitHub Actions, publikasi Release 1.3.0, dan penandaan pre-release untuk Release v1.0.0 sampai v1.2.0 belum diamati pada saat catatan ini ditulis.
 
 ## Verifikasi rilis beta 1.1.0
 
