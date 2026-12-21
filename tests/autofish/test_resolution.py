@@ -463,19 +463,20 @@ def test_multiscale_template_matching_for_resolution_and_widescreen(
     assert (fw, fh) == (tw, th)
 
 
-def test_anchor_signature_detects_grid_title_and_negative(monkeypatch):
+def test_best_match_finds_scaled_key_template_at_1024():
     bot = Bot(dict(DEFAULT_CONFIG), quiet=True)
     bot.prepare(1024, 768)
-    grid = vision.to_gray(synthetic_inventory(1024, 768))
-    signature = bot._anchor_signature(grid)
-    assert signature is not None and signature[0] == "grid"
-    assert signature[1] == 20
+    template = bot.var_keys["N"][3][0]
+    th, tw = template.shape
+    x0, y0, x1, y1 = bot.roi["key"]
+    assert tw < x1 - x0 and th < y1 - y0
 
-    bot._layout_ready = False
-    blank = np.full((768, 1024), 100, dtype=np.uint8)
-    monkeypatch.setattr(bot, "_match_title", lambda gray: {"score": 0.91})
-    assert bot._anchor_signature(blank) == ("title",)
+    x = x0 + (x1 - x0 - tw) // 2
+    y = y0 + (y1 - y0 - th) // 2
+    gray = np.full((768, 1024), 90, dtype=np.uint8)
+    gray[y : y + th, x : x + tw] = template
 
-    bot._layout_ready = False
-    monkeypatch.setattr(bot, "_match_title", lambda gray: None)
-    assert bot._anchor_signature(blank) is None
+    found = bot._best_match(gray, "key", bot.var_keys["N"])
+    assert found is not None
+    assert found["score"] > 0.99
+    assert (found["x"], found["y"]) == (x, y)

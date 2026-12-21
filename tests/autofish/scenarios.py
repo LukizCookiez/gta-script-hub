@@ -216,6 +216,7 @@ def make_bot(game, clock_box):
     bot._match_title = lambda gray: game.match_title()
     bot._locate_bait = lambda gray: (547.0, 392.0, 0.99)
     bot._locate_use = lambda gray: (1120.0, 534.0, 0.99)
+    bot._bait_selected = lambda frame, point: game.selected == "cacing"
     bot._chat_box_open = lambda gray: game.chat_box_open()
     return bot
 

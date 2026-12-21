@@ -1,11 +1,10 @@
-"""Tes alur inventaris: settle sebelum klik, verifikasi seleksi, retry, dan ALT/N/Y."""
+"""Tes alur inventaris macro: buka lewat chat, klik Cacing, lalu Gunakan."""
 
 from __future__ import annotations
 
 import asyncio
 
 import numpy as np
-import pytest
 
 from autofish.bot import Bot
 from autofish.config import DEFAULT_CONFIG
@@ -25,54 +24,12 @@ class Recorder:
         self.keys.append((name, hold))
 
 
-def _rects():
-    sx, sy = W / 1024.0, H / 768.0
-    cells = []
-    for row in range(4):
-        for col in range(5):
-            x0 = int(round((120 + col * 84) * sx))
-            y0 = int(round((170 + row * 78) * sy))
-            x1 = int(round((120 + col * 84 + 70) * sx))
-            y1 = int(round((170 + row * 78 + 64) * sy))
-            cells.append((x0, y0, x1, y1))
-    buttons = []
-    for row in range(4):
-        x0 = int(round(545 * sx))
-        x1 = int(round((545 + 100) * sx))
-        y0 = int(round((205 + row * 55) * sy))
-        y1 = int(round((205 + row * 55 + 22) * sy))
-        buttons.append((x0, y0, x1, y1))
-    return cells, buttons
-
-
-def inventory_frame(highlight: int | None = None, target: int | None = None):
-    gray = np.full((H, W), 100, dtype=np.uint8)
-    cells, buttons = _rects()
-    for x0, y0, x1, y1 in cells:
-        gray[y0:y1, x0:x1] = 228
-    if highlight is not None:
-        x0, y0, x1, y1 = cells[highlight]
-        ring = 6
-        gray[y0:y1, x0 : x0 + ring] = 255
-        gray[y0:y1, x1 - ring : x1] = 255
-        gray[y0 : y0 + ring, x0:x1] = 255
-        gray[y1 - ring : y1, x0:x1] = 255
-    for x0, y0, x1, y1 in buttons:
-        gray[y0:y1, x0:x1] = 0
-    return np.stack([gray, gray, gray], axis=-1)
-
-
 def blank_frame():
-    return np.zeros((H, W), dtype=np.uint8)
+    return np.zeros((H, W, 3), dtype=np.uint8)
 
 
 def make_bot(**overrides):
     cfg = dict(DEFAULT_CONFIG)
-    cfg.update(
-        widescreen="off",
-        bait_click_delay_ms=100,
-        use_retry_ms=900,
-    )
     cfg.update(overrides)
     rec = Recorder()
     bot = Bot(cfg, actuator=rec, quiet=True)
@@ -80,302 +37,380 @@ def make_bot(**overrides):
     return bot, rec
 
 
-def step(bot, now, frame):
-    asyncio.run(bot.tick(now, frame))
+def step(bot, now, frame=None):
+    asyncio.run(bot.tick(now, frame if frame is not None else blank_frame()))
 
 
-def phase_times(bot, phase):
-    return [tr["t"] for tr in bot.transitions if tr["to"] == phase]
-
-
-def test_inventory_settle_before_worm_click():
-    bot, rec = make_bot(inv_settle_ms=420, inv_ready_frames=2)
-    frame = inventory_frame()
-    bot.set_phase(bot.WAIT_INV_READY, 0.0)
-    for t in (0.0, 0.1, 0.2, 0.3):
-        step(bot, t, frame)
-        assert rec.clicks == [], "klik terjadi sebelum settle/panel stabil"
-    assert bot.phase == bot.WAIT_INV_READY
-    step(bot, 0.45, frame)
-    assert bot.phase == bot.SELECT_WORM
-    assert rec.clicks == []
-    step(bot, 0.46, frame)
-    assert len(rec.clicks) == 1
-    assert phase_times(bot, bot.SELECT_WORM) == [0.45]
-    assert bot.phase == bot.VERIFY_WORM
-    notes = [tr for tr in bot.transitions if tr["to"] == bot.SELECT_WORM]
-    assert any("settle" in tr["note"] for tr in notes)
-
-
-def test_highlight_and_action_panel_confirm_selection(monkeypatch):
-    bot, rec = make_bot()
-    cells, buttons = _rects()
-    target = 7
-    cx0, cy0, cx1, cy1 = cells[target]
-    center = ((cx0 + cx1) / 2.0, (cy0 + cy1) / 2.0)
-    monkeypatch.setattr(bot, "_locate_bait", lambda gray: (center[0], center[1], 0.95))
+def patch_inventory(monkeypatch, bot, title=True, selected=True):
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
     monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
-
-    bot.set_phase(bot.SELECT_WORM, 0.0)
-    step(bot, 0.01, inventory_frame())
-    assert rec.clicks[0][:2] == pytest.approx(center)
-    assert rec.clicks[0][2] == pytest.approx(bot.select_hold)
-    assert bot.phase == bot.VERIFY_WORM
-
-    # Belum ada highlight: tetap VERIFY_WORM.
-    step(bot, 0.05, inventory_frame())
-    assert bot.phase == bot.VERIFY_WORM
-
-    step(bot, 0.10, inventory_frame(highlight=target))
-    assert bot.phase == bot.CLICK_USE
-    assert bot.use_click_at == pytest.approx(0.10 + bot.bait_delay)
-    use_note = [tr for tr in bot.transitions if tr["to"] == bot.CLICK_USE][-1]["note"]
-    assert "Item terpilih" in use_note
-
-    # Sebelum jeda Gunakan belum diklik.
-    step(bot, 0.15, inventory_frame(highlight=target))
-    assert len(rec.clicks) == 1
-
-    step(bot, 0.21, inventory_frame(highlight=target))
-    assert len(rec.clicks) == 2
-    bx0, by0, bx1, by1 = buttons[1]
-    assert rec.clicks[1][:2] == pytest.approx(
-        ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)
+    monkeypatch.setattr(
+        bot, "_match_title", lambda gray: {"score": 0.95} if title else None
     )
-    assert bot.phase == bot.VERIFY_USE
-
-    step(bot, 0.25, blank_frame())
-    assert bot.phase == bot.WAIT_BITE
-
-
-def test_worm_selection_is_retried_when_highlight_missing():
-    bot, rec = make_bot(worm_verify_timeout_ms=200, worm_select_retries=2)
-    monkeypatch = pytest.MonkeyPatch()
-    try:
-        monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
-        bot.set_phase(bot.SELECT_WORM, 0.0)
-        step(bot, 0.01, inventory_frame())
-        assert len(rec.clicks) == 1
-        step(bot, 0.10, inventory_frame())
-        assert bot.phase == bot.VERIFY_WORM
-        assert len(rec.clicks) == 1
-        step(bot, 0.25, inventory_frame())
-        assert bot.phase == bot.SELECT_WORM
-        step(bot, 0.26, inventory_frame())
-        assert len(rec.clicks) == 2
-        assert bot.phase == bot.VERIFY_WORM
-    finally:
-        monkeypatch.undo()
+    monkeypatch.setattr(bot, "_locate_bait", lambda gray: (547.0, 392.0, 0.91))
+    monkeypatch.setattr(bot, "_locate_use", lambda gray: (1120.0, 534.0, 0.93))
+    state = {"selected": selected}
+    monkeypatch.setattr(bot, "_bait_selected", lambda frame, point: state["selected"])
+    return state
 
 
-def test_use_retry_reselects_worm_when_panel_stays_open(monkeypatch):
-    bot, rec = make_bot(
-        use_retry_ms=100,
-        use_verify_timeout_ms=1000,
-        worm_select_retries=1,
-        worm_verify_timeout_ms=200,
-    )
-    cells, _buttons = _rects()
-    target = 3
-    cx0, cy0, cx1, cy1 = cells[target]
-    center = ((cx0 + cx1) / 2.0, (cy0 + cy1) / 2.0)
-    monkeypatch.setattr(bot, "_locate_bait", lambda gray: (center[0], center[1], 0.95))
+def test_open_sequence_uses_chat_command_and_macro_delays(monkeypatch):
+    bot, rec = make_bot()
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
     monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
-
-    bot.set_phase(bot.CLICK_USE, 0.0)
-    bot.use_click_at = 0.0
-    step(bot, 0.01, inventory_frame())
-    assert len(rec.clicks) == 1
-    assert bot.phase == bot.VERIFY_USE
-
-    # Panel tetap terbuka setelah use_retry_ms -> pilih ulang umpan.
-    step(bot, 0.20, inventory_frame())
-    assert bot.phase == bot.SELECT_WORM
-    step(bot, 0.21, inventory_frame())
-    assert len(rec.clicks) == 2
-    assert rec.clicks[1][:2] == pytest.approx(center)
-    assert bot.phase == bot.VERIFY_WORM
-    step(bot, 0.22, inventory_frame(highlight=target))
-    assert bot.phase == bot.CLICK_USE
-
-
-def test_catch_returns_to_fishing_wait_without_blind_post_keys():
-    bot, rec = make_bot(post_fish_enabled=False)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: None)
-        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
-        bot.bite_pressed = True
-        bot.last_bite = 0.0
-        bot.set_phase(bot.BITE, 0.0)
-        step(bot, 0.8, blank_frame())
-        assert bot.catches == 1
-        assert bot.phase == bot.WAIT_BITE
-        assert rec.keys == []
-
-
-def test_fishing_wait_priority_prevents_bag_opening():
-    bot, rec = make_bot(cast_enabled=True, idle_delay_ms=300)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: "mem")
-        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
-        bot.phase = bot.IDLE
-        bot.phase_time = 0.0
-        step(bot, 10.0, blank_frame())
-        assert bot.phase == bot.WAIT_BITE
-        assert bot.cycle_count == 0
-        assert rec.clicks == []
-        assert rec.keys == []
-
-
-def test_priority_closes_inventory_before_sending_minigame_key():
-    bot, rec = make_bot()
-    cells, buttons = _rects()
-    state = {"inventory": True}
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: "bite")
-        mp.setattr(bot, "_match_key", lambda gray: ("N", 0.95))
-        mp.setattr(bot, "_chat_box_open", lambda gray: False)
-        mp.setattr(
-            bot,
-            "_anchor_signature",
-            lambda gray: ("grid", 20) if state["inventory"] else None,
-        )
-        bot.set_phase(bot.SELECT_WORM, 0.0)
-        step(bot, 0.01, inventory_frame())
-        assert bot.phase == bot.SELECT_WORM
-        bx0, by0, bx1, by1 = buttons[3]
-        assert len(rec.clicks) == 1
-        assert rec.clicks[0][:2] == pytest.approx(
-            ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)
-        )
-        assert rec.keys == []
-        assert bot.pending_key == ("N", 0.95)
-
-        state["inventory"] = False
-        step(bot, 0.30, inventory_frame())
-        assert bot.phase == bot.BITE
-        assert [k for k, _h in rec.keys] == ["N"]
-        assert len(rec.clicks) == 1
-
-
-def test_chat_is_closed_before_minigame_key():
-    bot, rec = make_bot()
-    state = {"chat": True}
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: "bite")
-        mp.setattr(bot, "_match_key", lambda gray: ("Y", 0.95))
-        mp.setattr(bot, "_chat_box_open", lambda gray: state["chat"])
-        mp.setattr(bot, "_anchor_signature", lambda gray: None)
-        bot.set_phase(bot.OPEN_INV, 0.0)
-        step(bot, 0.01, blank_frame())
-        assert [k for k, _h in rec.keys] == ["ESC"]
-
-        state["chat"] = False
-        step(bot, 0.30, blank_frame())
-        assert [k for k, _h in rec.keys] == ["ESC", "Y"]
-        assert bot.phase == bot.BITE
-
-
-def test_detected_letters_are_pressed_once_each():
-    bot, rec = make_bot(key_gap_ms=110, retry_same_key_ms=500)
-    state = {"key": "N"}
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: "bite")
-        mp.setattr(
-            bot,
-            "_match_key",
-            lambda gray: (state["key"], 0.95 if state["key"] else 0.0),
-        )
-        mp.setattr(bot, "_anchor_signature", lambda gray: None)
-        step(bot, 1.00, blank_frame())
-        state["key"] = "Y"
-        step(bot, 1.20, blank_frame())
-        state["key"] = "ALT"
-        step(bot, 1.40, blank_frame())
-        assert [k for k, _h in rec.keys] == ["N", "Y", "ALT"]
-        assert bot.key_presses == 3
-
-
-def test_uncertain_prompt_falls_back_to_pool_after_timeout():
-    bot, rec = make_bot(prompt_uncertain_ms=200, retry_same_key_ms=150)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: "bite")
-        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
-        mp.setattr(bot, "_anchor_signature", lambda gray: None)
-        bot.set_phase(bot.BITE, 0.0)
-        bot.last_prompt = 0.0
-        bot.last_bite = 0.0
-        step(bot, 0.25, blank_frame())
-        assert [k for k, _h in rec.keys] == ["N"]
-        step(bot, 0.50, blank_frame())
-        assert [k for k, _h in rec.keys] == ["N", "Y"]
-        assert [k for _t, k in bot.press_log] == ["N", "Y"]
-
-
-def test_idle_respects_cast_toggle_and_delay():
-    bot, _rec = make_bot(cast_enabled=False, idle_delay_ms=300)
-    bot.phase = bot.IDLE
+    bot.set_phase(bot.IDLE, 0.0)
     bot.phase_time = 0.0
-    step(bot, 10.0, blank_frame())
-    assert bot.phase == bot.IDLE
-    assert bot.cycle_count == 0
 
-    bot2, _rec2 = make_bot(cast_enabled=True, idle_delay_ms=300)
-    bot2.phase = bot2.IDLE
-    bot2.phase_time = 0.0
-    step(bot2, 0.1, blank_frame())
-    assert bot2.phase == bot2.IDLE
-    assert bot2.cycle_count == 0
-    step(bot2, 0.35, blank_frame())
-    assert bot2.phase == bot2.OPEN_INV
-    assert bot2.cycle_count == 1
+    step(bot, 0.31)
+    assert bot.phase == bot.OPENING
+    assert rec.keys == []
+
+    for now in (0.32, 0.63, 0.77, 1.26):
+        step(bot, now)
+
+    assert [name for name, _hold in rec.keys] == ["t", "/", "i", "ENTER"]
+    assert bot.open_wait is True
 
 
-def test_fail_cycle_pauses_and_stops_after_max_failures():
-    bot, _rec = make_bot(
-        idle_delay_ms=300, fail_retry_delay_ms=900, max_failed_cycles=2
-    )
-    bot.set_phase(bot.OPEN_INV, 0.0)
-    bot._fail_cycle(5.0, "inventaris tidak terbuka")
+def test_inventory_clicks_bait_then_use_after_selection_delay(monkeypatch):
+    bot, rec = make_bot(bait_click_delay_ms=280)
+    patch_inventory(monkeypatch, bot)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+
+    assert rec.clicks == [(547.0, 392.0, 0.045)]
+    assert bot.inv_step == "SELECT"
+    assert bot.inv_use_clicked is False
+
+    step(bot, 1.05)
+    assert bot.inv_step == "USE"
+    assert len(rec.clicks) == 1
+
+    step(bot, 1.2)
+    assert len(rec.clicks) == 1
+
+    step(bot, 1.33)
+    assert rec.clicks[-1] == (1120.0, 534.0, 0.045)
+    assert bot.inv_use_clicked is True
+    assert bot.inv_step == "WAIT_CLOSE"
+
+
+def test_inventory_waits_for_grid_before_clicking_bait(monkeypatch):
+    bot, rec = make_bot(inv_ready_timeout_ms=1000)
+    patch_inventory(monkeypatch, bot)
+    monkeypatch.setattr(bot, "_locate_bait", lambda gray: (547.0, 392.0, 0.0))
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 0.5)
+    assert rec.clicks == []
+    assert bot.inv_step == "BAIT"
+
+    step(bot, 1.0)
+    assert rec.clicks == [(547.0, 392.0, 0.045)]
+    assert bot.inv_step == "SELECT"
+
+
+def test_inventory_selection_lost_before_use_reclicks_bait(monkeypatch):
+    bot, rec = make_bot(bait_click_delay_ms=280)
+    state = patch_inventory(monkeypatch, bot)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+    step(bot, 1.05)
+    assert bot.inv_step == "USE"
+
+    state["selected"] = False
+    step(bot, 1.10)
+    assert bot.inv_step == "SELECT"
+    assert bot.inv_select_retries == 1
+    assert rec.clicks == [(547.0, 392.0, 0.045), (547.0, 392.0, 0.045)]
+
+    state["selected"] = True
+    step(bot, 1.15)
+    assert bot.inv_step == "USE"
+    step(bot, 1.43)
+    assert rec.clicks[-1] == (1120.0, 534.0, 0.045)
+    assert bot.inv_step == "WAIT_CLOSE"
+
+
+def test_inventory_selection_never_registers_fails_after_retries(monkeypatch):
+    bot, rec = make_bot(worm_verify_timeout_ms=700, worm_select_retries=2)
+    patch_inventory(monkeypatch, bot, selected=False)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+    assert bot.inv_step == "SELECT"
+    step(bot, 1.7)
+    assert bot.inv_select_retries == 1
+    assert bot.inv_step == "SELECT"
+    step(bot, 2.4)
+    assert bot.inv_select_retries == 2
+    step(bot, 3.1)
     assert bot.phase == bot.IDLE
     assert bot.cycle_failures == 1
-    assert bot.last_failure == "inventaris tidak terbuka"
-    assert bot.phase_time == pytest.approx(5.0 - bot.idle_delay + bot.fail_pause)
+    assert "Cacing tidak terpilih" in bot.last_failure
+    assert len(rec.clicks) == 3
 
-    step(bot, 5.5, blank_frame())
+
+def test_inventory_loss_before_use_fails_cycle(monkeypatch):
+    bot, rec = make_bot(bait_click_delay_ms=280)
+    patch_inventory(monkeypatch, bot)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+    assert len(rec.clicks) == 1
+
+    monkeypatch.setattr(bot, "_match_title", lambda gray: None)
+    step(bot, 1.16)
+
     assert bot.phase == bot.IDLE
-    assert bot.cycle_count == 0
-    step(bot, 6.25, blank_frame())
-    assert bot.phase == bot.OPEN_INV
-    assert bot.cycle_count == 1
+    assert bot.cycle_failures == 1
+    assert "sebelum umpan dipakai" in bot.last_failure
+    assert len(rec.clicks) == 1
 
-    bot.cycle_failures = 2
-    bot.set_phase(bot.IDLE, 10.0)
-    bot.phase_time = 10.0 - bot.idle_delay - bot.fail_pause
-    step(bot, 10.1, blank_frame())
+
+def test_inventory_loss_after_use_waits_for_fishing_bar(monkeypatch):
+    bot, rec = make_bot(bait_click_delay_ms=100)
+    patch_inventory(monkeypatch, bot)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+    step(bot, 1.01)
+    step(bot, 1.12)
+    assert len(rec.clicks) == 2
+    assert bot.inv_use_clicked is True
+
+    monkeypatch.setattr(bot, "_match_title", lambda gray: None)
+    step(bot, 1.30)
+
+    assert bot.phase == bot.PENDING
+    assert bot.cycle_failures == 0
+
+
+def test_use_retry_reclicks_same_point_then_fails(monkeypatch):
+    bot, rec = make_bot(use_retry_ms=900)
+    patch_inventory(monkeypatch, bot)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "WAIT_CLOSE"
+    bot.inv_step_time = 0.0
+    bot.inv_bait_point = (547.0, 392.0)
+    bot.inv_use_point = (1120.0, 534.0)
+    bot.inv_use_clicked = True
+    bot.inv_use_retries = 0
+
+    for now, expected in ((0.9, 1), (1.8, 2)):
+        step(bot, now)
+        assert bot.inv_use_retries == expected
+        assert rec.clicks[-1] == (1120.0, 534.0, 0.045)
+
+    step(bot, 2.7)
+    assert bot.phase == bot.IDLE
+    assert bot.cycle_failures == 1
+    assert "tidak tertutup" in bot.last_failure
+    assert len(rec.clicks) == 2
+
+
+def test_wait_close_reselects_bait_when_selection_cleared(monkeypatch):
+    bot, rec = make_bot(use_retry_ms=900, bait_click_delay_ms=280)
+    state = patch_inventory(monkeypatch, bot, selected=False)
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "WAIT_CLOSE"
+    bot.inv_step_time = 0.0
+    bot.inv_bait_point = (547.0, 392.0)
+    bot.inv_use_point = (1120.0, 534.0)
+    bot.inv_use_clicked = True
+    bot.inv_use_retries = 0
+
+    step(bot, 0.9)
+    assert bot.inv_step == "SELECT"
+    assert bot.inv_use_clicked is False
+    assert bot.inv_select_retries == 1
+    assert rec.clicks == [(547.0, 392.0, 0.045)]
+
+    state["selected"] = True
+    step(bot, 0.95)
+    assert bot.inv_step == "USE"
+    step(bot, 1.23)
+    assert rec.clicks[-1] == (1120.0, 534.0, 0.045)
+    assert bot.inv_step == "WAIT_CLOSE"
+    assert bot.inv_use_clicked is True
+
+
+def test_bait_selected_reads_cyan_cell_fill():
+    bot, _rec = make_bot()
+    frame = np.zeros((H, W, 3), dtype=np.uint8)
+    point = (547.0, 392.0)
+    assert bot._bait_selected(frame, point) is False
+    hw = int(round(0.030 * W))
+    hh = int(round(0.052 * H))
+    frame[
+        int(point[1]) - hh : int(point[1]) + hh,
+        int(point[0]) - hw : int(point[0]) + hw,
+    ] = (76, 155, 140)
+    assert bot._bait_selected(frame, point) is True
+
+
+def test_key_prompt_wins_over_inventory_and_never_clicks(monkeypatch):
+    bot, rec = make_bot()
+    patch_inventory(monkeypatch, bot)
+    monkeypatch.setattr(bot, "_match_key", lambda gray: ("N", 0.97))
+    bot.set_phase(bot.INVENTORY, 0.0)
+    bot.inv_title_seen = 0.0
+    bot.inv_step = "BAIT"
+    bot.inv_step_time = 0.0
+
+    step(bot, 1.0)
+
+    assert bot.phase == bot.BITE
+    assert [name for name, _hold in rec.keys] == ["N"]
+    assert rec.clicks == []
+
+
+def test_same_key_waits_for_retry_and_new_key_presses_immediately(monkeypatch):
+    bot, rec = make_bot(retry_same_key_ms=550)
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
+    monkeypatch.setattr(bot, "_match_key", lambda gray: ("N", 0.97))
+    bot.set_phase(bot.BITE, 0.0)
+
+    step(bot, 0.0)
+    step(bot, 0.2)
+    step(bot, 0.7)
+    assert [name for name, _hold in rec.keys] == ["N", "N"]
+
+    monkeypatch.setattr(bot, "_match_key", lambda gray: ("Y", 0.96))
+    step(bot, 0.8)
+    assert [name for name, _hold in rec.keys] == ["N", "N", "Y"]
+
+
+def test_bite_finishes_only_after_bar_gap(monkeypatch):
+    bot, rec = make_bot(bite_end_gap_ms=450)
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
+    bot.set_phase(bot.BITE, 0.0)
+    bot.last_bite = 0.0
+
+    step(bot, 0.44)
+    assert bot.phase == bot.BITE
+    assert bot.catches == 0
+
+    step(bot, 0.46)
+    assert bot.phase == bot.COOLDOWN
+    assert bot.catches == 1
+    assert rec.clicks == []
+
+
+def test_pending_bar_moves_to_casting_then_bite(monkeypatch):
+    bot, _rec = make_bot()
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: "mem")
+    bot.set_phase(bot.PENDING, 0.0)
+
+    step(bot, 0.2)
+    assert bot.phase == bot.CASTING
+
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: "bite")
+    step(bot, 0.5)
+    assert bot.phase == bot.BITE
+    assert bot.last_bite == 0.5
+
+
+def test_casting_loss_and_pending_timeout_fail_cycle(monkeypatch):
+    bot, _rec = make_bot(cast_loss_timeout_ms=800, pending_timeout_ms=3000)
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
+
+    bot.set_phase(bot.CASTING, 0.0)
+    bot.last_bar = 0.0
+    step(bot, 0.7)
+    assert bot.phase == bot.CASTING
+    step(bot, 0.9)
+    assert bot.phase == bot.IDLE
+    assert bot.cycle_failures == 1
+
+    bot.set_phase(bot.PENDING, 2.0)
+    step(bot, 4.9)
+    assert bot.phase == bot.PENDING
+    step(bot, 5.1)
+    assert bot.cycle_failures == 2
+    assert "bar MEMANCING tidak muncul" in bot.last_failure
+
+
+def test_focus_loss_shifts_macro_timers():
+    bot, _rec = make_bot()
+    bot.phase_time = 2.0
+    bot.stage_time = 3.0
+    bot.inv_step_time = 4.0
+    bot.inv_title_seen = 5.0
+    bot.last_press = 6.0
+    bot.last_bar = 7.0
+    bot.last_bite = 8.0
+
+    bot.handle_focus_loss(10.0)
+    bot.handle_focus_regained(13.0)
+
+    assert bot.phase_time == 5.0
+    assert bot.stage_time == 6.0
+    assert bot.inv_step_time == 7.0
+    assert bot.inv_title_seen == 8.0
+    assert bot.last_press == 9.0
+    assert bot.last_bar == 10.0
+    assert bot.last_bite == 11.0
+    assert bot._focus_lost_at is None
+
+
+def test_too_many_failed_cycles_stops_bot(monkeypatch):
+    bot, _rec = make_bot(max_failed_cycles=4)
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
+    bot.set_phase(bot.IDLE, 0.0)
+    bot.phase_time = 0.0
+    bot.cycle_failures = 4
+
+    step(bot, 1.0)
+
     assert bot.stopped is True
     assert bot.stop_ok is False
-    assert "terlalu banyak siklus gagal" in bot.stop_reason
+    assert "siklus gagal" in bot.stop_reason
 
+def test_late_panel_enters_inventory_without_resending_chat(monkeypatch):
+    bot, rec = make_bot()
+    monkeypatch.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+    monkeypatch.setattr(bot, "_match_bar", lambda gray: None)
+    bot.set_phase(bot.OPENING, 0.0)
+    bot.open_wait = True
+    bot.stage_time = 0.0
+    bot.attempts = 0
 
-def test_key_prompt_spam_guard_retries_only_after_interval():
-    bot, rec = make_bot(retry_same_key_ms=500, key_hold_ms=80)
-    bot.set_phase(bot.IDLE, 0.0)
-    bot._on_key_prompt(1.0, "N", 0.95)
-    assert bot.phase == bot.BITE
-    assert [k for k, _h in rec.keys] == ["N"]
-    assert rec.keys[-1][1] == pytest.approx(bot.key_hold)
+    monkeypatch.setattr(bot, "_match_title", lambda gray: None)
+    step(bot, 1.9)
+    assert bot.phase == bot.OPENING
+    assert bot.open_wait is False
+    assert rec.keys == []
 
-    bot._on_key_prompt(1.05, "N", 0.95)
-    bot._on_key_prompt(1.20, "N", 0.95)
-    assert [k for k, _h in rec.keys] == ["N"]
-
-    bot._on_key_prompt(1.70, "N", 0.95)
-    assert [k for k, _h in rec.keys] == ["N", "N"]
-
-    bot._on_key_prompt(1.71, "Y", 0.95)
-    assert [k for k, _h in rec.keys] == ["N", "N"]
-    bot._on_key_prompt(1.90, "Y", 0.95)
-    assert [k for k, _h in rec.keys] == ["N", "N", "Y"]
-    assert bot.cur_key == "Y"
-    assert bot.key_presses == 3
+    monkeypatch.setattr(bot, "_match_title", lambda gray: {"score": 0.9})
+    step(bot, 2.0)
+    assert bot.phase == bot.INVENTORY
+    assert rec.keys == []
+    assert bot.inv_step == "BAIT"
+    assert bot.inv_title_seen == 2.0

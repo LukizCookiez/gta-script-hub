@@ -1,5 +1,26 @@
 # Verifikasi rilis
 
+## Verifikasi lokal 1.3.2
+
+Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Ruff | `ruff check autofish launcher app.py tests` lulus |
+| Compile | `python -m compileall` lulus |
+| Suite pytest | 422 lulus, 5 dilewati |
+| Smoke test aplikasi | `app.py --smoke-test` dengan `GTA_SCRIPT_HUB_DATA_DIR` sementara exit 0; 8 template termuat, tanpa input game |
+| Build lokal | `cmd /c build.bat` exit 0; `tools/verify_build.py` PASS, resource PE 1.3.2.0, smoke worker dan selftest Auto Fishing lulus |
+| Verifikasi live 1280x1024 | Mode penuh via source: 2 ikan, 44 tekanan, 0 kegagalan, 3 siklus (siklus ketiga memastikan recast) |
+| Config profil | `%APPDATA%\gta-script-hub` dan profil aktif diselaraskan dengan default macro, termasuk `use_retry_ms` 1500, `key_gap_ms` 110, dan `inv_ready_timeout_ms` 8000 |
+
+### Belum diverifikasi
+
+- Installer Inno Setup tidak dibangun di mesin lokal karena `ISCC.exe` tidak tersedia; build dan verifikasi installer berjalan di CI.
+- Build belum ditandatangani sertifikat code-signing; jalur signing dengan sertifikat nyata belum diuji.
+- Live test ulang lewat exe hasil rebuild dengan jendela game di depan belum dijalankan setelah build 1.3.2.0; verifikasi live 2 ikan dijalankan melalui source Python yang sama.
+- Status run CI dan aset Release v1.3.2 baru dapat dicatat setelah tag di-push.
+
 ## Verifikasi lokal 1.3.0
 
 Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64, venv lokal diperbaiki agar `build.bat` berjalan langsung. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.

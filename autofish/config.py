@@ -19,20 +19,21 @@ DEFAULT_CONFIG = {
     "bait_label": "Cacing",
     "key_pool": ["N", "Y", "ALT"],
     "match_threshold": 0.70,
-    "key_hold_ms": 80,
+    "key_hold_ms": 55,
     "key_gap_ms": 110,
     "mouse_move_settle_ms": 60,
     # buka inventaris lewat chat: T -> "/" + perintah -> Enter
     "inventory_command": "i",
     "chat_t_delay_ms": 300,
-    "chat_char_delay_ms": 100,
-    "chat_enter_delay_ms": 400,
+    "chat_char_delay_ms": 130,
+    "chat_enter_delay_ms": 480,
     "open_attempts": 3,
     "open_timeout_ms": 1800,
-    "reset_delay_ms": 250,
+    "reset_delay_ms": 350,
     # inventaris
-    "bait_click_delay_ms": 90,
-    "use_retry_ms": 500,
+    "bait_click_delay_ms": 280,
+    "use_retry_ms": 1500,
+    "inv_ready_timeout_ms": 8000,
     "bait_cell": None,
     "use_button": None,
     # verifikasi & timing adaptif inventaris
@@ -55,7 +56,7 @@ DEFAULT_CONFIG = {
     "reset_stable_ms": 350,
     # mini-game
     "retry_same_key_ms": 550,
-    "bite_end_gap_ms": 700,
+    "bite_end_gap_ms": 450,
     # prioritas state
     "prompt_uncertain_ms": 900,
     "fishing_grace_ms": 2500,
@@ -63,7 +64,7 @@ DEFAULT_CONFIG = {
     "close_timeout_ms": 800,
     # jeda antar fase
     "pending_timeout_ms": 3000,
-    "cast_loss_timeout_ms": 1200,
+    "cast_loss_timeout_ms": 800,
     "after_catch_delay_ms": 1500,
     "idle_delay_ms": 300,
     "fail_retry_delay_ms": 900,
@@ -89,6 +90,7 @@ _INT_LIMITS = {
     "reset_delay_ms": (50, 5000),
     "bait_click_delay_ms": (50, 3000),
     "use_retry_ms": (200, 5000),
+    "inv_ready_timeout_ms": (1000, 30000),
     "inv_settle_ms": (0, 3000),
     "inv_ready_frames": (1, 10),
     "worm_select_retries": (0, 5),

@@ -18,6 +18,11 @@ from urllib.parse import urlsplit
 
 import psutil
 
+if not getattr(sys, "frozen", False):
+    _root = str(Path(__file__).resolve().parent)
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+
 from launcher.config_store import ConfigStore, DEFAULT_CONFIG
 from launcher.paths import data_dir, resource_dir
 from launcher.process_manager import ProcessManager

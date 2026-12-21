@@ -70,8 +70,8 @@ def test_real_templates_detect_n_y_alt_and_memancing():
     assert bot._match_bar(to_gray(minigame_frame())) is None
 
 
-def test_detected_letters_press_once_and_memancing_ends_bite():
-    bot, rec = make_bot(retry_same_key_ms=5000)
+def test_detected_letters_press_once_and_bar_gap_ends_bite():
+    bot, rec = make_bot(retry_same_key_ms=5000, bite_end_gap_ms=450)
     step(bot, 0.0, minigame_frame(key="N", bar="menggigit"))
     step(bot, 0.2, minigame_frame(key="Y", bar="menggigit"))
     step(bot, 0.4, minigame_frame(key="ALT", bar="menggigit"))
@@ -79,20 +79,26 @@ def test_detected_letters_press_once_and_memancing_ends_bite():
     assert bot.phase == bot.BITE
 
     step(bot, 0.6, minigame_frame(bar="memancing"))
-    assert bot.phase == bot.WAIT_BITE
+    assert bot.phase == bot.BITE
+    assert bot.catches == 0
+
+    step(bot, 1.1, minigame_frame())
+    assert bot.phase == bot.COOLDOWN
     assert bot.catches == 1
     assert rec.clicks == []
 
-    step(bot, 0.7, minigame_frame(bar="menggigit"))
-    assert bot.phase == bot.BITE
+    step(bot, 1.2, minigame_frame(bar="menggigit"))
+    assert bot.phase == bot.COOLDOWN
     assert [name for name, _hold in rec.keys] == ["N", "Y", "ALT"]
 
 
-def test_uncertain_prompt_falls_back_n_then_y_with_real_bar():
-    bot, rec = make_bot(prompt_uncertain_ms=100, retry_same_key_ms=150)
+def test_unrecognized_prompt_never_presses_blind_keys():
+    bot, rec = make_bot()
     bot.set_phase(bot.BITE, 0.0)
+    bot.last_bite = 0.0
     step(bot, 0.15, minigame_frame(bar="menggigit"))
-    assert [name for name, _hold in rec.keys] == ["N"]
-    step(bot, 0.40, minigame_frame(bar="menggigit"))
-    assert [name for name, _hold in rec.keys] == ["N", "Y"]
+    assert rec.keys == []
+    step(bot, 0.80, minigame_frame(bar="menggigit"))
+    assert rec.keys == []
     assert rec.clicks == []
+    assert bot.phase == bot.BITE

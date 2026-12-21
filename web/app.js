@@ -1195,6 +1195,7 @@ const fishingLabels = {
   reset_delay_ms: "Jeda reset chat (ms)",
   bait_click_delay_ms: "Jeda setelah klik umpan (ms)",
   use_retry_ms: "Jeda retry Gunakan (ms)",
+  inv_ready_timeout_ms: "Timeout panel inventory siap (ms)",
   inv_settle_ms: "Settle panel inventory (ms)",
   inv_ready_frames: "Frame stabil inventory",
   worm_select_retries: "Retry pilih umpan",

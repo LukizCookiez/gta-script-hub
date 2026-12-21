@@ -2,6 +2,17 @@
 
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
+## v1.3.2: Auto Fishing kembali ke alur macro dan verifikasi inventaris
+
+- State machine Auto Fishing kembali memakai alur `macro-sanandreas`: buka inventaris lewat chat `/i`, klik **Cacing**, klik **Gunakan**, tunggu bar `MEMANCING`, lalu baca prompt mini-game dan tekan tombol `N`/`Y`/`ALT` yang benar-benar terlihat. Alur prioritas v1.3.1 yang lama tidak dipakai lagi.
+- Delapan template asli macro dipulihkan di `assets/autofish/`: judul inventaris, label Cacing, tombol Gunakan, bar `MEMANCING`, bar `IKAN MENGGIGIT`, dan tiga tombol mini-game.
+- Pencocokan template pada resolusi selain referensi kini menaikkan ROI ke ukuran referensi `1918x1078`, mencoba template asli lebih dulu, lalu memakai template berskala sebagai fallback dengan ambang `0.70`.
+- Alur inventaris tidak lagi mengklik koordinat cadangan saat panel masih memuat. Bot menunggu label Cacing terbaca, memverifikasi sel Cacing terpilih dari isi cyan, menunggu `bait_click_delay_ms` setelah seleksi terkonfirmasi, dan memeriksa ulang seleksi sebelum menekan Gunakan. Bila seleksi hilang, Cacing dipilih ulang; retry Gunakan memakai jeda `use_retry_ms` 1500 ms.
+- Deteksi kotak chat dibuat independen terhadap resolusi. Deteksi judul inventaris juga diperiksa lebih awal agar panel yang terbuka terlambat tidak dikirimi ulang rangkaian tombol chat.
+- Default timing diselaraskan dengan macro: `use_retry_ms` 1500, `key_gap_ms` 110, dan `inv_ready_timeout_ms` 8000. `target_processes` default mencakup `gta_sa.exe` dan `vmware.exe`.
+- `app.py` mendapat penjaga `sys.path` untuk Python 3.13.1 non-frozen agar modul lokal tetap terbaca saat source dijalankan langsung.
+- Tes otomatis: 422 lulus, 5 dilewati; `ruff` dan `compileall` bersih; smoke test aplikasi dengan direktori data sementara lulus. Verifikasi live 1280x1024 mode penuh melalui source: 2 ikan tertangkap, 44 tekanan tombol, 0 kegagalan, dan siklus ketiga dimulai untuk memastikan recast. Build lokal `gta-script-hub.exe` 1.3.2.0 lolos `verify_build.py`.
+
 ## v1.3.1: Auto Fishing memprioritaskan mini-game dan memakai template baru
 
 - Auto Fishing kini memakai prioritas state yang tegas: mini-game aktif (`IKAN MENGGIGIT` atau prompt N/Y/ALT) lebih dulu, lalu fase menunggu ikan (`MEMANCING`), baru kemudian buka tas dan pakai umpan. Perintah `/i`, klik inventaris, dan klik umpan diblokir saat mini-game aktif.
