@@ -56,6 +56,10 @@ DEFAULT_CONFIG = {
     "reset_stable_ms": 350,
     # mini-game
     "retry_same_key_ms": 550,
+    "key_retry_max": 3,
+    "key_retry_backoff_ms": 350,
+    "key_retry_max_interval_ms": 2000,
+    "key_stuck_reset_ms": 1500,
     "bite_end_gap_ms": 450,
     # prioritas state
     "prompt_uncertain_ms": 900,
@@ -107,6 +111,10 @@ _INT_LIMITS = {
     "post_fish_timeout_ms": (300, 15000),
     "reset_stable_ms": (0, 3000),
     "retry_same_key_ms": (150, 3000),
+    "key_retry_max": (0, 10),
+    "key_retry_backoff_ms": (50, 2000),
+    "key_retry_max_interval_ms": (300, 5000),
+    "key_stuck_reset_ms": (500, 10000),
     "bite_end_gap_ms": (100, 3000),
     "prompt_uncertain_ms": (200, 5000),
     "fishing_grace_ms": (300, 8000),

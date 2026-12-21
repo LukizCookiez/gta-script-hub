@@ -6,10 +6,26 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import re
+import sys
 import time
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# Proses hub sendiri tidak boleh pernah dianggap sebagai jendela game, meskipun
+# pengguna keliru memasukkannya ke target_processes.
+OWN_PROCESS_NAMES = frozenset({"gta-script-hub.exe", "gta-script-hub"})
+
+
+def _own_process_names() -> set[str]:
+    names = set(OWN_PROCESS_NAMES)
+    try:
+        exe = os.path.basename(sys.executable or "").lower()
+        if exe:
+            names.add(exe)
+    except Exception:
+        pass
+    return names
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -306,7 +322,8 @@ def _top_level_windows():
 
 def find_game_window(targets):
     """Cari hwnd game: foreground dulu, lalu jendela terlihat terbesar."""
-    wanted = {str(t).lower() for t in targets or ()}
+    own = _own_process_names()
+    wanted = {str(t).lower() for t in targets or ()} - own
     if not wanted:
         return None
     foreground = _root_window(user32.GetForegroundWindow())
@@ -324,7 +341,8 @@ def find_game_window(targets):
         try:
             if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
                 continue
-            if window_process_name(hwnd) not in wanted:
+            name = window_process_name(hwnd)
+            if name in own or name not in wanted:
                 continue
         except Exception:
             continue
@@ -360,7 +378,10 @@ def foreground_game_rect(targets):
         return None
     root = _root_window(hwnd)
     name = window_process_name(root)
-    if name not in targets:
+    if name is None or name in _own_process_names():
+        return None
+    wanted = {str(t).lower() for t in targets or ()}
+    if name not in wanted:
         return None
     return client_rect(root)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import threading
 import time
 
@@ -19,6 +20,29 @@ from .bot import Bot, NullActuator, RunResult
 from .config import load_config
 from .pacing import AdaptivePacer
 from .vision import ReplaySource, ScreenSource
+
+
+def _game_targets(cfg) -> list[str]:
+    """Target proses game yang dinormalkan, tanpa proses hub sendiri."""
+    own = set(winput.OWN_PROCESS_NAMES) if hasattr(winput, "OWN_PROCESS_NAMES") else {
+        "gta-script-hub.exe",
+        "gta-script-hub",
+    }
+    try:
+        exe = os.path.basename(sys.executable or "").lower()
+        if exe:
+            own.add(exe)
+    except Exception:
+        pass
+    raw = cfg.get("target_processes", ["gta_sa.exe"]) or []
+    targets: list[str] = []
+    for entry in raw:
+        name = os.path.basename(str(entry).strip().lower())
+        if not name or name in own:
+            continue
+        if name not in targets:
+            targets.append(name)
+    return targets or ["gta_sa.exe"]
 
 
 def _stamp(msg: str) -> str:
@@ -147,7 +171,8 @@ async def _run_live_loop(
     except ValueError:
         log(_stamp("Hotkey %s tidak dikenal - pakai F10" % quit_name))
         quit_vk, quit_name = winput.key_spec("F10")[0], "F10"
-    targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
+    targets = _game_targets(cfg)
+    bot.focus_probe = lambda: winput.foreground_game_rect(targets) is not None
     no_cast = not cfg.get("cast_enabled", True)
 
     log("=" * 64)
@@ -312,7 +337,8 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
         bot.debug_sink = sink
     winput.set_input_mode(cfg.get("input_mode", "scan"))
     pacer = _pacer_for(cfg)
-    targets = [str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])]
+    targets = _game_targets(cfg)
+    bot.focus_probe = lambda: winput.foreground_game_rect(targets) is not None
     timeout = cfg.get("inventory_timeout_ms", 20000) / 1000.0
     quit_name = cfg.get("hotkey_quit", "F10")
     try:
@@ -491,9 +517,7 @@ def run_calibration(
     captured = frame
     if captured is None:
         winput.enable_dpi_awareness()
-        targets = [
-            str(p).lower() for p in cfg.get("target_processes", ["gta_sa.exe"])
-        ]
+        targets = _game_targets(cfg)
         src = ScreenSource()
         try:
             warned = False

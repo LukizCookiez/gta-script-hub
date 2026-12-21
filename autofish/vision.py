@@ -6,6 +6,7 @@ import glob
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -17,6 +18,14 @@ SCALES = (0.86, 0.90, 0.93, 1.0, 1.07, 1.15)  # toleransi skala HUD di resolusi 
 CELL_SCALES = (0.82, 0.90, 0.96, 1.0, 1.05, 1.10, 1.18)
 REF_CELL_W, REF_CELL_H = 110.0, 114.0
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")
+
+# ROI baris "Tekan [KEY] sekarang!" sebagai fraksi frame penuh. Dipakai hanya
+# saat read_prompt_key() menerima frame utuh tanpa argumen roi.
+PROMPT_KEY_ROI = (0.360, 0.900, 0.540, 0.970)
+KEY_FACTORS = (0.93, 1.0, 1.07)
+KEY_MASK_DELTA = 55
+KEY_WEIGHTS = (0.70, 0.20, 0.10)  # masked rel-map, rel-map penuh, tepi (Sobel)
+KEY_METHOD = "masked_rel+rel+edge"
 
 
 @dataclass
@@ -78,7 +87,7 @@ def scaled_variants(base: np.ndarray, sx: float, sy: float, factors=SCALES):
     for f in factors:
         tw = max(4, int(round(bw * sx * f)))
         th = max(4, int(round(bh * sy * f)))
-        if abs(tw - bw) <= 1 and abs(th - bh) <= 1:
+        if tw == bw and th == bh:
             t = np.ascontiguousarray(base)
         else:
             interp = cv2.INTER_AREA if f < 1.0 else cv2.INTER_LINEAR
@@ -106,7 +115,7 @@ def variants_for(base: np.ndarray, scales, factors=SCALES):
             if key in seen:
                 continue
             seen.add(key)
-            if abs(tw - bw) <= 1 and abs(th - bh) <= 1:
+            if tw == bw and th == bh:
                 template = np.ascontiguousarray(base)
             else:
                 interp = cv2.INTER_AREA if (tw < bw or th < bh) else cv2.INTER_LINEAR
@@ -136,6 +145,627 @@ def match_variants(rel_roi: np.ndarray, variants):
 
 def roi_px(frac, W: int, H: int):
     return (int(frac[0] * W), int(frac[1] * H), int(frac[2] * W), int(frac[3] * H))
+
+
+@dataclass(frozen=True)
+class PromptKeyResult:
+    """Hasil baca tombol prompt yang sudah lolos ambang skor dan margin."""
+
+    key: str
+    score: float
+    second_key: str | None
+    second_score: float
+    margin: float
+    method: str
+    confidence: float
+    scale: tuple[float, float]
+    factor: float
+    location: tuple[int, int]
+    contrast: float = 0.0
+    scores: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def level(self) -> str:
+        """Label ringkas confidence: high / medium / low."""
+        if self.confidence >= 0.80:
+            return "high"
+        if self.confidence >= 0.60:
+            return "medium"
+        return "low"
+
+    def as_dict(self) -> dict:
+        return {
+            "key": self.key,
+            "score": round(self.score, 4),
+            "second_key": self.second_key,
+            "second_score": round(self.second_score, 4),
+            "margin": round(self.margin, 4),
+            "method": self.method,
+            "confidence": round(self.confidence, 4),
+            "level": self.level,
+            "scale": [round(self.scale[0], 4), round(self.scale[1], 4)],
+            "factor": round(self.factor, 4),
+            "location": list(self.location),
+            "contrast": round(self.contrast, 3),
+            "scores": {k: round(v, 4) for k, v in self.scores.items()},
+        }
+
+
+@dataclass(frozen=True)
+class _KeyVariant:
+    key: str
+    scale: tuple[float, float]
+    factor: float
+    template: np.ndarray
+    mask: np.ndarray
+    masked_template: np.ndarray
+    edge: np.ndarray | None
+    mask_sum: float
+    sum_t: float
+    var_t: float
+    width: int
+    height: int
+
+
+_KEY_VARIANT_CACHE: dict[tuple, list[list[_KeyVariant]]] = {}
+_KEY_VARIANT_CACHE_MAX = 32
+
+
+def _coerce_gray(image) -> np.ndarray | None:
+    if image is None:
+        return None
+    try:
+        arr = np.asarray(image)
+    except Exception:
+        return None
+    if arr.ndim == 3 and arr.shape[2] >= 1:
+        arr = to_gray(arr[..., :3]) if arr.shape[2] >= 3 else arr[..., 0]
+    if arr.ndim != 2 or arr.size == 0:
+        return None
+    if arr.dtype != np.uint8:
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(arr)
+
+
+def _normalize_key_templates(templates) -> dict[str, np.ndarray]:
+    if not templates or not hasattr(templates, "items"):
+        return {}
+    out: dict[str, np.ndarray] = {}
+    for raw_name, raw_tpl in templates.items():
+        if raw_tpl is None:
+            continue
+        name = str(raw_name).strip().upper()
+        if name.startswith("KEY_"):
+            name = name[4:]
+        if not name:
+            continue
+        try:
+            arr = np.asarray(raw_tpl)
+        except Exception:
+            continue
+        if arr.ndim == 3:
+            arr = to_gray(arr)
+        if arr.ndim != 2 or arr.size == 0:
+            continue
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        out[name] = np.ascontiguousarray(arr)
+    return out
+
+
+def _normalize_scale_pairs(scale_pairs) -> tuple[tuple[float, float], ...]:
+    if scale_pairs is None:
+        return ((1.0, 1.0),)
+    if isinstance(scale_pairs, (tuple, list)) and len(scale_pairs) == 2 and all(
+        isinstance(v, (int, float)) for v in scale_pairs
+    ):
+        scale_pairs = (scale_pairs,)
+    out: list[tuple[float, float]] = []
+    seen: set[tuple[float, float]] = set()
+    try:
+        iterator = iter(scale_pairs)
+    except TypeError:
+        return ((1.0, 1.0),)
+    for pair in iterator:
+        try:
+            sx, sy = float(pair[0]), float(pair[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not (np.isfinite(sx) and np.isfinite(sy) and sx > 0 and sy > 0):
+            continue
+        key = (round(sx, 4), round(sy, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((sx, sy))
+    return tuple(out) or ((1.0, 1.0),)
+
+
+def _normalize_factors(factors) -> tuple[float, ...]:
+    if factors is None:
+        return KEY_FACTORS
+    out: list[float] = []
+    seen: set[float] = set()
+    try:
+        iterator = iter(factors)
+    except TypeError:
+        return KEY_FACTORS
+    for value in iterator:
+        try:
+            factor = float(value)
+        except (TypeError, ValueError):
+            continue
+        if not (np.isfinite(factor) and factor > 0):
+            continue
+        key = round(factor, 4)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(factor)
+    return tuple(out) or (1.0,)
+
+
+def _resolve_prompt_roi(roi, width: int, height: int):
+    """ROI piksel (x0, y0, x1, y1) atau fraksi 0..1; None bila tidak valid."""
+    if roi is None:
+        # Frame utuh memakai band prompt bawaan; crop kecil dianggap ROI itu sendiri.
+        if width >= 320 and height >= 200:
+            vals = PROMPT_KEY_ROI
+        else:
+            return (0, 0, width, height)
+    else:
+        try:
+            vals = tuple(float(v) for v in roi[:4])
+        except (TypeError, ValueError, IndexError):
+            return None
+        if len(vals) < 4 or not all(np.isfinite(v) for v in vals):
+            return None
+    if max(vals) <= 1.0:
+        x0 = int(vals[0] * width)
+        y0 = int(vals[1] * height)
+        x1 = int(vals[2] * width)
+        y1 = int(vals[3] * height)
+    else:
+        x0, y0, x1, y1 = (int(v) for v in vals)
+    x0, x1 = max(0, min(width, x0)), max(0, min(width, x1))
+    y0, y1 = max(0, min(height, y0)), max(0, min(height, y1))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return (x0, y0, x1, y1)
+
+
+def _edge_map(gray: np.ndarray) -> np.ndarray:
+    f = cv2.GaussianBlur(np.ascontiguousarray(gray, dtype=np.float32), (3, 3), 0)
+    gx = cv2.Sobel(f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(f, cv2.CV_32F, 0, 1, ksize=3)
+    return np.ascontiguousarray(np.sqrt(gx * gx + gy * gy), dtype=np.float32)
+
+
+def _build_key_variants_uncached(
+    templates: dict[str, np.ndarray],
+    scale_pairs: tuple[tuple[float, float], ...],
+    factors: tuple[float, ...],
+    mask_delta: float,
+):
+    by_pair: list[list[_KeyVariant]] = []
+    for sx, sy in scale_pairs:
+        variants: list[_KeyVariant] = []
+        for key in sorted(templates):
+            base = templates[key]
+            bh, bw = base.shape[:2]
+            for factor in factors:
+                tw = max(4, int(round(bw * sx * factor)))
+                th = max(4, int(round(bh * sy * factor)))
+                if tw == bw and th == bh:
+                    tpl = base
+                else:
+                    interp = cv2.INTER_AREA if (tw < bw or th < bh) else cv2.INTER_LINEAR
+                    tpl = np.ascontiguousarray(cv2.resize(base, (tw, th), interpolation=interp))
+                tpl_u8 = np.ascontiguousarray(tpl)
+                tpl_f64 = tpl_u8.astype(np.float64)
+                background = float(np.median(tpl_f64))
+                mask_bool = np.abs(tpl_f64 - background) >= float(mask_delta)
+                if int(mask_bool.sum()) < max(8, int(tpl_u8.size * 0.02)):
+                    mask_bool = np.ones_like(tpl_u8, dtype=bool)
+                mask = np.ascontiguousarray(mask_bool.astype(np.float32))
+                masked_f64 = tpl_f64 * mask_bool
+                mask_sum = float(mask_bool.sum())
+                sum_t = float(masked_f64.sum())
+                sum_t2 = float(np.sum(masked_f64 * tpl_f64))
+                var_t = float(sum_t2 - sum_t * sum_t / max(mask_sum, 1.0))
+                edge = _edge_map(tpl_u8)
+                if float(edge.std()) < 1e-3:
+                    edge = None
+                variants.append(
+                    _KeyVariant(
+                        key=key,
+                        scale=(sx, sy),
+                        factor=float(factor),
+                        template=tpl_u8,
+                        mask=mask,
+                        masked_template=np.ascontiguousarray(masked_f64.astype(np.float32)),
+                        edge=edge,
+                        mask_sum=mask_sum,
+                        sum_t=sum_t,
+                        var_t=var_t,
+                        width=tw,
+                        height=th,
+                    )
+                )
+        by_pair.append(variants)
+    return by_pair
+
+
+def _build_key_variants(
+    templates: dict[str, np.ndarray],
+    scale_pairs: tuple[tuple[float, float], ...],
+    factors: tuple[float, ...],
+    mask_delta: float,
+):
+    """Varian template per pasangan skala; cache berdasarkan isi template."""
+    sig = tuple(
+        (key, templates[key].shape, templates[key].tobytes()) for key in sorted(templates)
+    )
+    cache_key = (sig, scale_pairs, tuple(float(f) for f in factors), float(mask_delta))
+    cached = _KEY_VARIANT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    built = _build_key_variants_uncached(templates, scale_pairs, factors, mask_delta)
+    if len(_KEY_VARIANT_CACHE) >= _KEY_VARIANT_CACHE_MAX:
+        _KEY_VARIANT_CACHE.clear()
+    _KEY_VARIANT_CACHE[cache_key] = built
+    return built
+
+
+def _clean_ncc_map(res: np.ndarray) -> np.ndarray:
+    out = np.ascontiguousarray(res, dtype=np.float32)
+    out[~np.isfinite(out)] = -1.0
+    return np.clip(out, -1.0, 1.0)
+
+
+def _template_peak_map(image: np.ndarray, template: np.ndarray) -> np.ndarray | None:
+    if template.shape[0] > image.shape[0] or template.shape[1] > image.shape[1]:
+        return None
+    try:
+        res = cv2.matchTemplate(image, template, cv2.TM_CCOEFF_NORMED)
+    except cv2.error:
+        return None
+    return _clean_ncc_map(res)
+
+
+def _masked_ncc_map(
+    rel_c: np.ndarray, rel_c_sq: np.ndarray, variant: _KeyVariant
+) -> np.ndarray | None:
+    """Peta NCC pada piksel glyph/outline template (latar diabaikan).
+
+    Citra rel-map sudah dipusatkan di 0 agar jumlah kuadrat kecil dan presisi
+    float32 tetap aman; jendela datar (variasi nol) ditolak sebagai -1.
+    """
+    if variant.var_t <= 1e-3 or variant.mask_sum <= 1.0:
+        return None
+    try:
+        sum_i = cv2.matchTemplate(rel_c, variant.mask, cv2.TM_CCORR)
+        sum_i2 = cv2.matchTemplate(rel_c_sq, variant.mask, cv2.TM_CCORR)
+        sum_it = cv2.matchTemplate(rel_c, variant.masked_template, cv2.TM_CCORR)
+    except cv2.error:
+        return None
+    n = variant.mask_sum
+    mean_term = (sum_i * sum_i) / n
+    var_i = sum_i2 - mean_term
+    cov = sum_it - (sum_i * variant.sum_t) / n
+    # Ambang relatif menolak jendela nyaris datar yang rawan pembatalan float32.
+    tol = 1e-4 * np.maximum(np.maximum(np.abs(sum_i2), np.abs(mean_term)), 1.0) + 1e-4
+    valid = var_i > tol
+    den = np.sqrt(np.maximum(var_i, 0.0) * variant.var_t)
+    out = np.full(var_i.shape, -1.0, dtype=np.float32)
+    np.divide(cov, den, out=out, where=valid & (den > 0.0))
+    return _clean_ncc_map(out)
+
+
+def _prompt_confidence(
+    score: float, margin: float, contrast: float = 0.0, min_contrast: float = 0.0
+) -> float:
+    base = 0.5 * max(0.0, float(score)) + 0.5 * min(
+        1.0, max(0.0, float(margin)) / 0.30
+    )
+    if min_contrast > 0.0:
+        base *= min(1.0, max(0.0, float(contrast)) / (2.5 * float(min_contrast)))
+    return float(np.clip(base, 0.0, 1.0))
+
+
+def _masked_contrast(roi_gray: np.ndarray, variant: _KeyVariant, loc: tuple[int, int]) -> float:
+    """Simpangan baku piksel glyph/outline pada ROI asli (bukan rel-map)."""
+    lx, ly = int(loc[0]), int(loc[1])
+    patch = roi_gray[ly : ly + variant.height, lx : lx + variant.width]
+    if patch.shape[:2] != (variant.height, variant.width):
+        return 0.0
+    mask = variant.mask > 0.5
+    if not bool(mask.any()):
+        return 0.0
+    values = patch[mask].astype(np.float32)
+    return float(values.std())
+
+
+def read_prompt_key(
+    gray: np.ndarray,
+    templates,
+    *,
+    roi=None,
+    scale_pairs=((1.0, 1.0),),
+    threshold: float = 0.70,
+    min_margin: float = 0.08,
+    min_contrast: float = 18.0,
+    factors=KEY_FACTORS,
+    mask_delta: float = KEY_MASK_DELTA,
+) -> PromptKeyResult | None:
+    """Baca tombol prompt (N/Y/ALT) dari frame abu-abu utuh atau crop ROI.
+
+    ``templates`` adalah mapping nama tombol -> template abu-abu, mis.
+    ``{"N": key_n, "Y": key_y, "ALT": key_alt}``. ``roi`` berupa kotak piksel
+    ``(x0, y0, x1, y1)`` atau fraksi 0..1; bila ``None`` frame utuh memakai
+    :data:`PROMPT_KEY_ROI`, sedangkan citra kecil dianggap sudah berupa ROI.
+
+    ``scale_pairs`` dicoba berurutan: pasangan skala seragam (mis. tinggi HUD)
+    lebih dulu, lalu kandidat rentang/widescreen sebagai cadangan. Setiap
+    kandidat dinilai dari gabungan:
+      - NCC rel-map yang di-mask hanya pada piksel glyph/outline template,
+      - NCC rel-map penuh (normalisasi kontras),
+      - NCC peta tepi Sobel.
+    Return :class:`PromptKeyResult` hanya jika skor terbaik >= ``threshold``,
+    margin atas tombol kedua >= ``min_margin``, dan kontras piksel glyph pada
+    ROI asli >= ``min_contrast``; selain itu ``None``.
+    """
+    gray_arr = _coerce_gray(gray)
+    template_map = _normalize_key_templates(templates)
+    if gray_arr is None or not template_map:
+        return None
+    height, width = gray_arr.shape[:2]
+    box = _resolve_prompt_roi(roi, width, height)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    roi_gray = np.ascontiguousarray(gray_arr[y0:y1, x0:x1])
+    if roi_gray.shape[0] < 4 or roi_gray.shape[1] < 4:
+        return None
+    pair_list = _normalize_scale_pairs(scale_pairs)
+    factor_list = _normalize_factors(factors)
+    try:
+        threshold_f = float(threshold)
+        min_margin_f = float(min_margin)
+        min_contrast_f = float(min_contrast)
+        mask_delta_f = float(mask_delta)
+    except (TypeError, ValueError):
+        return None
+    if not (
+        np.isfinite(threshold_f)
+        and np.isfinite(min_margin_f)
+        and np.isfinite(min_contrast_f)
+        and np.isfinite(mask_delta_f)
+        and threshold_f <= 1.0
+        and min_margin_f >= 0.0
+        and min_contrast_f >= 0.0
+        and mask_delta_f >= 0.0
+    ):
+        return None
+
+    rel_u8 = rel_map(roi_gray)
+    rel_c = np.ascontiguousarray(rel_u8.astype(np.float32) - 128.0)
+    rel_c_sq = np.ascontiguousarray(rel_c * rel_c)
+    edge_roi = _edge_map(roi_gray)
+    variants_by_pair = _build_key_variants(template_map, pair_list, factor_list, mask_delta_f)
+    w_masked, w_full, w_edge = (float(w) for w in KEY_WEIGHTS)
+    roi_h, roi_w = roi_gray.shape[:2]
+
+    for pair_index, scale in enumerate(pair_list):
+        best_by_key: dict[str, tuple[float, float, tuple[int, int], _KeyVariant]] = {}
+        for variant in variants_by_pair[pair_index]:
+            if variant.height > roi_h or variant.width > roi_w:
+                continue
+            parts: list[tuple[float, np.ndarray]] = []
+            masked_map = _masked_ncc_map(rel_c, rel_c_sq, variant)
+            if masked_map is not None:
+                parts.append((w_masked, masked_map))
+            full_map = _template_peak_map(rel_u8, variant.template)
+            if full_map is not None:
+                parts.append((w_full, full_map))
+            if variant.edge is not None:
+                edge_map = _template_peak_map(edge_roi, variant.edge)
+                if edge_map is not None:
+                    parts.append((w_edge, edge_map))
+            if not parts:
+                continue
+            total_w = sum(weight for weight, _ in parts)
+            if total_w <= 0.0:
+                continue
+            combined = np.zeros_like(parts[0][1], dtype=np.float32)
+            for weight, score_map in parts:
+                combined += (weight / total_w) * score_map
+            combined = np.clip(combined, -1.0, 1.0)
+            _, mx, _, loc = cv2.minMaxLoc(combined)
+            if not np.isfinite(mx):
+                continue
+            score = float(np.clip(mx, -1.0, 1.0))
+            loc_tuple = (int(loc[0]), int(loc[1]))
+            current = best_by_key.get(variant.key)
+            if current is None or score > current[0]:
+                best_by_key[variant.key] = (
+                    score,
+                    variant.factor,
+                    loc_tuple,
+                    variant,
+                )
+        if not best_by_key:
+            continue
+        ranked = sorted(best_by_key.items(), key=lambda item: item[1][0], reverse=True)
+        best_key, (best_score, best_factor, best_loc, best_variant) = ranked[0]
+        if len(ranked) > 1:
+            second_key = ranked[1][0]
+            second_score = float(ranked[1][1][0])
+        else:
+            second_key = None
+            second_score = 0.0
+        margin = float(best_score - second_score)
+        contrast = _masked_contrast(roi_gray, best_variant, best_loc)
+        if (
+            best_score < threshold_f
+            or margin < min_margin_f
+            or contrast < min_contrast_f
+        ):
+            continue
+        return PromptKeyResult(
+            key=best_key,
+            score=float(best_score),
+            second_key=second_key,
+            second_score=second_score,
+            margin=margin,
+            method=KEY_METHOD,
+            confidence=_prompt_confidence(
+                best_score, margin, contrast, min_contrast_f
+            ),
+            scale=(float(scale[0]), float(scale[1])),
+            factor=float(best_factor),
+            location=(int(best_loc[0]), int(best_loc[1])),
+            contrast=float(contrast),
+            scores={key: float(data[0]) for key, data in ranked},
+        )
+    return None
+
+
+def _prompt_annotation(result) -> str | None:
+    if result is None:
+        return None
+    key = score = second_key = margin = None
+    if isinstance(result, dict):
+        key = result.get("key", result.get("best_key"))
+        score = result.get("score", result.get("best_score"))
+        second_key = result.get("second_key")
+        margin = result.get("margin")
+    elif isinstance(result, (tuple, list)) and len(result) >= 2:
+        key, score = result[0], result[1]
+    else:
+        key = getattr(result, "key", getattr(result, "best_key", None))
+        score = getattr(result, "score", getattr(result, "best_score", None))
+        second_key = getattr(result, "second_key", None)
+        margin = getattr(result, "margin", None)
+    if key is None and score is None:
+        return str(result) if isinstance(result, str) and result.strip() else None
+    parts = []
+    if key is not None:
+        parts.append("key=%s" % key)
+    if score is not None:
+        try:
+            parts.append("score=%.3f" % float(score))
+        except (TypeError, ValueError):
+            pass
+    if margin is not None:
+        try:
+            parts.append("margin=%.3f" % float(margin))
+        except (TypeError, ValueError):
+            pass
+    if second_key is not None:
+        parts.append("second=%s" % second_key)
+    return " ".join(parts) or None
+
+
+def _safe_png_name(name) -> str:
+    raw = "" if name is None else str(name)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._-")
+    if len(safe) > 80:
+        safe = safe[:80]
+    if not safe:
+        safe = "prompt"
+    if not safe.lower().endswith(".png"):
+        safe += ".png"
+    return safe
+
+
+def save_prompt_crop(
+    frame, gray, roi, out_dir, name, *, result=None
+) -> str | None:
+    """Simpan crop ROI prompt yang diperbesar (opsional dianotasi hasil baca).
+
+    ``frame`` boleh RGB/gray; bila ``None`` dipakai ``gray``. ``roi`` kotak
+    piksel ``(x0, y0, x1, y1)`` atau fraksi. ``result`` boleh
+    :class:`PromptKeyResult`, dict, atau pasangan ``(key, score)``.
+
+    Return path string bila berhasil. Argumen tidak valid (gambar kosong, ROI
+    tidak valid, ``out_dir`` kosong) memunculkan ``ValueError``; kegagalan I/O
+    atau encoding mengembalikan ``None`` tanpa exception.
+    """
+    if out_dir is None or str(out_dir).strip() == "":
+        raise ValueError("out_dir tidak valid")
+    base = None
+    if frame is not None:
+        try:
+            arr = np.asarray(frame)
+        except Exception as exc:
+            raise ValueError("frame tidak valid") from exc
+        if arr.ndim == 2 and arr.size:
+            if arr.dtype != np.uint8:
+                arr = np.clip(arr, 0, 255).astype(np.uint8)
+            base = cv2.cvtColor(np.ascontiguousarray(arr), cv2.COLOR_GRAY2BGR)
+        elif arr.ndim == 3 and arr.shape[2] >= 3 and arr.size:
+            if arr.dtype != np.uint8:
+                arr = np.clip(arr, 0, 255).astype(np.uint8)
+            base = cv2.cvtColor(np.ascontiguousarray(arr[..., :3]), cv2.COLOR_RGB2BGR)
+        elif arr.ndim == 3 and arr.shape[2] == 1 and arr.size:
+            gray_part = arr[..., 0]
+            if gray_part.dtype != np.uint8:
+                gray_part = np.clip(gray_part, 0, 255).astype(np.uint8)
+            base = cv2.cvtColor(np.ascontiguousarray(gray_part), cv2.COLOR_GRAY2BGR)
+        else:
+            raise ValueError("frame tidak valid")
+    elif gray is not None:
+        gray_arr = _coerce_gray(gray)
+        if gray_arr is None:
+            raise ValueError("gray tidak valid")
+        base = cv2.cvtColor(gray_arr, cv2.COLOR_GRAY2BGR)
+    else:
+        raise ValueError("frame atau gray harus diisi")
+    height, width = base.shape[:2]
+    box = _resolve_prompt_roi(roi, width, height)
+    if box is None:
+        raise ValueError("roi tidak valid")
+    x0, y0, x1, y1 = box
+    crop = base[y0:y1, x0:x1]
+    if crop.size == 0:
+        raise ValueError("roi tidak valid")
+    crop_h, crop_w = crop.shape[:2]
+    factor = max(2, min(6, int(round(220.0 / max(1, crop_h)))))
+    enlarged = cv2.resize(
+        crop,
+        (max(1, crop_w * factor), max(1, crop_h * factor)),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    label = _prompt_annotation(result)
+    if label:
+        strip_h = 24
+        strip = np.full((strip_h, enlarged.shape[1], 3), 24, dtype=np.uint8)
+        font_scale = max(0.32, min(0.55, (enlarged.shape[1] - 12) / max(1, len(label)) / 11.0))
+        cv2.putText(
+            strip,
+            label,
+            (6, 17),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        canvas = np.vstack([strip, enlarged])
+    else:
+        canvas = enlarged
+    folder = Path(out_dir)
+    target = folder / _safe_png_name(name)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        ok, encoded = cv2.imencode(".png", canvas)
+        if not ok:
+            return None
+        target.write_bytes(encoded.tobytes())
+    except (OSError, ValueError, cv2.error, TypeError):
+        return None
+    return str(target)
 
 
 def cell_text_variants(
