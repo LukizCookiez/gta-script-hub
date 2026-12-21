@@ -13,7 +13,7 @@ from PIL import Image
 
 from .paths import asset_dir
 
-SCALES = (0.86, 0.93, 1.0, 1.07, 1.15)  # toleransi skala HUD di resolusi lain
+SCALES = (0.86, 0.90, 0.93, 1.0, 1.07, 1.15)  # toleransi skala HUD di resolusi lain
 CELL_SCALES = (0.82, 0.90, 0.96, 1.0, 1.05, 1.10, 1.18)
 REF_CELL_W, REF_CELL_H = 110.0, 114.0
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")

@@ -223,24 +223,28 @@ class Bot:
         self.use_retry = ms("use_retry_ms", 900)
         self.use_retries = max(0, int(c.get("worm_select_retries", 2)))
         self.retry_same = ms("retry_same_key_ms", 550)
-        self.bite_gap = ms("bite_end_gap_ms", 450)
+        self.bite_gap = ms("bite_end_gap_ms", 700)
+        self.prompt_uncertain = ms("prompt_uncertain_ms", 900)
+        self.fishing_grace = ms("fishing_grace_ms", 2500)
+        self.close_settle = ms("close_settle_ms", 150)
+        self.close_timeout = ms("close_timeout_ms", 800)
         self.pending_timeout = ms("pending_timeout_ms", 3000)
-        self.cast_loss = ms("cast_loss_timeout_ms", 800)
+        self.cast_loss = ms("cast_loss_timeout_ms", 1200)
         self.after_catch = ms("after_catch_delay_ms", 1500)
         self.idle_delay = ms("idle_delay_ms", 300)
         self.fail_pause = ms("fail_retry_delay_ms", 900)
         self.max_fail = int(c.get("max_failed_cycles", 4))
 
         # Timing adaptif untuk inventory, verifikasi, dan prompt pasca-mancing.
-        self.inv_settle = ms("inv_settle_ms", 420)
-        self.inv_ready_frames = max(1, int(c.get("inv_ready_frames", 2)))
+        self.inv_settle = ms("inv_settle_ms", 120)
+        self.inv_ready_frames = max(1, int(c.get("inv_ready_frames", 1)))
         self.worm_retries = max(0, int(c.get("worm_select_retries", 2)))
         self.worm_verify = ms("worm_verify_timeout_ms", 700)
         self.select_hold = ms("worm_click_hold_ms", 70)
         self.use_verify = ms("use_verify_timeout_ms", 1200)
         self.stuck_timeout = ms("phase_stuck_timeout_ms", 6000)
         self.window_grace = ms("window_grace_ms", 500)
-        self.post_enabled = bool(c.get("post_fish_enabled", True))
+        self.post_enabled = bool(c.get("post_fish_enabled", False))
         self.post_settle = ms("post_fish_settle_ms", 260)
         self.post_hold = ms("post_fish_hold_ms", 90)
         self.post_gap = ms("post_fish_gap_ms", 260)
@@ -280,6 +284,16 @@ class Bot:
         self.post_done = []
         self.reset_since = None
         self.window_lost_at = None
+        self.pending_key = None
+        self.pending_score = 0.0
+        self.close_ready_at = 0.0
+        self.close_since = None
+        self.close_attempts = 0
+        self.fallback_index = 0
+        self.last_prompt = -10.0
+        self.last_detected_key = None
+        self.bite_pressed = False
+        self._skip_log_at = -10.0
 
         self.actions = []
         self.press_log = []
@@ -314,14 +328,17 @@ class Bot:
             boxes = self.roi_candidates.get(name) or ()
             self.roi[name] = boxes[0] if boxes else (0, 0, max(1, self.W), max(1, self.H))
         self._roi_pref = {name: 0 for name in names}
+        # Cocokkan pada peta kontras lokal, jadi template juga diproses rel_map.
+        # Template mentah tetap disimpan untuk pencocokan sel inventaris.
         self.var = {
-            name: variants_for(base, self.scales)
+            name: variants_for(rel_map(base), self.scales)
             for name, base in self.base.items()
             if name != "bait"
         }
-        self.var["bait"] = variants_for(self.base["bait"], self.scales)
+        self.var["bait"] = variants_for(rel_map(self.base["bait"]), self.scales)
         self.var_keys = {
-            nm: variants_for(t, self.scales) for nm, t in self.base_keys.items()
+            nm: variants_for(rel_map(t), self.scales)
+            for nm, t in self.base_keys.items()
         }
         self._layout_ready = False
         self.last_layout = None
@@ -535,23 +552,216 @@ class Bot:
         self.phase_time = now - self.idle_delay + self.fail_pause
 
     # ---- mini-game -----------------------------------------------------
-    def _on_key_prompt(self, now: float, key: str, score: float):
+    def _input_label(self) -> str:
+        try:
+            return winput.input_mode()
+        except Exception:
+            return "scan"
+
+    def _on_key_prompt(self, now: float, key: str, score: float, force: bool = False):
         if self.phase != self.BITE:
-            self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
+            self.set_phase(
+                self.BITE,
+                now,
+                "MINIGAME_ACTIVE: prompt [%s] skor %.2f" % (key, score),
+            )
             self.cur_key = None
             self.last_press = -10.0
+            self.bite_pressed = False
         self.last_bite = now
         self.last_bar = now
+        self.last_prompt = now
+        self.last_detected_key = key
+        if self.pending_key is not None and self.pending_key[0] == key:
+            self.pending_key = None
         if key != self.cur_key:
+            gap = self.key_gap * self.latency_scale
+            if not force and now - self.last_press < gap:
+                if now - self._skip_log_at >= 0.5:
+                    self.log(
+                        "Lewati [%s]: jeda antar tombol %.0f ms belum lewat"
+                        % (key, gap * 1000.0)
+                    )
+                    self._skip_log_at = now
+                return
             self.cur_key = key
             self._press(key, now)
+            self.bite_pressed = True
             self.log(
-                "Tekan [ %s ] (mini-game #%d, tekanan ke-%d)"
-                % (key, self.catches + 1, self.key_presses)
+                "MINIGAME_ACTIVE: deteksi [%s] skor %.2f -> tekan (%s, hold %.0f ms)"
+                % (key, score, self._input_label(), self.key_hold * 1000.0)
             )
         elif now - self.last_press >= self.retry_same * self.latency_scale:
             self._press(key, now)
-            self.log("Tekan ulang [ %s ] (belum berganti)" % key)
+            self.log(
+                "Ulang [%s] karena prompt belum berganti (%s)"
+                % (key, self._input_label())
+            )
+
+    def _finish_bite(self, now: float, note: str):
+        if self.bite_pressed:
+            self.catches += 1
+        self.cycle_failures = 0
+        self.cur_key = None
+        self.pending_key = None
+        self.last_detected_key = None
+        self.close_since = None
+        self.bite_pressed = False
+        self.log("Mini-game selesai (total %d): %s" % (self.catches, note))
+        if self.post_enabled:
+            self._start_post_fish(now)
+            return
+        self.bar_stage = "grace"
+        self.last_bar = now
+        self.set_phase(
+            self.WAIT_BITE,
+            now,
+            "FISHING_WAIT: kembali menunggu bar MEMANCING",
+        )
+
+    def _close_for_minigame(self, now: float, gray, key, score):
+        """Tutup chat/inventaris dulu, baru kirim tombol mini-game."""
+        self.pending_key = (key, score)
+        if self.close_since is None:
+            self.close_since = now
+            self.close_attempts = 0
+        if now < self.close_ready_at:
+            return
+        chat = self._chat_box_open(gray)
+        inventory = self._inventory_anchor(gray)
+        if chat:
+            self.act.press_key("ESC", self.key_hold)
+            self.log("Chat terbuka -> ESC dulu sebelum kirim [%s]" % key)
+        elif inventory:
+            layout = self._layout(gray)
+            if layout is not None and len(layout.buttons) >= 4:
+                x, y, w, h = layout.buttons[3]
+                self.act.click(x + w / 2.0, y + h / 2.0, self.select_hold)
+                self.log("Inventaris terbuka -> klik Tutup dulu sebelum [%s]" % key)
+            else:
+                self.act.press_key("ESC", self.key_hold)
+                self.log("Inventaris terbuka -> ESC dulu sebelum kirim [%s]" % key)
+        else:
+            self.pending_key = None
+            self.close_since = None
+            self._on_key_prompt(now, key, score)
+            return
+        self.close_attempts += 1
+        self.close_ready_at = now + self.close_settle * self.latency_scale
+        if (
+            self.close_attempts >= 3
+            or now - self.close_since >= self.close_timeout * self.latency_scale
+        ):
+            self.log("UI belum terkonfirmasi tertutup -> kirim [%s] setelah jeda" % key)
+            self.pending_key = None
+            self.close_since = None
+            self._on_key_prompt(now, key, score, force=True)
+
+    def _fallback_key(self, now: float) -> str:
+        pool = self.key_pool or ["N", "Y", "ALT"]
+        key = pool[self.fallback_index % len(pool)]
+        self.fallback_index += 1
+        return key
+
+    def _minigame_priority(self, now: float, gray, key, score, bar) -> bool:
+        """Prioritas mutlak: mini-game > menunggu ikan > buka tas."""
+        if key or bar == "bite":
+            need_inventory_check = (
+                self.phase in self.INVENTORY_PHASES
+                or self.phase in (self.OPEN_INV, self.IDLE)
+            )
+            inventory = self._inventory_anchor(gray) if need_inventory_check else False
+            chat = self._chat_box_open(gray)
+            if chat or inventory:
+                if self.phase in self.INVENTORY_PHASES or self.phase == self.OPEN_INV:
+                    self.open_wait = False
+                    self.open_idx = len(self.open_seq)
+                if key:
+                    self._close_for_minigame(now, gray, key, score)
+                else:
+                    self.pending_key = None
+                    if (
+                        self.phase in self.INVENTORY_PHASES
+                        or self.phase == self.OPEN_INV
+                    ) and now >= self.close_ready_at:
+                        if self._chat_box_open(gray):
+                            self.act.press_key("ESC", self.key_hold)
+                            self.log(
+                                "IKAN MENGGIGIT tanpa huruf -> ESC tutup chat dulu"
+                            )
+                        else:
+                            layout = self._layout(gray)
+                            if layout is not None and len(layout.buttons) >= 4:
+                                x, y, w, h = layout.buttons[3]
+                                self.act.click(
+                                    x + w / 2.0, y + h / 2.0, self.select_hold
+                                )
+                                self.log(
+                                    "IKAN MENGGIGIT tanpa huruf -> klik Tutup dulu"
+                                )
+                            else:
+                                self.act.press_key("ESC", self.key_hold)
+                                self.log(
+                                    "IKAN MENGGIGIT tanpa huruf -> ESC tutup UI dulu"
+                                )
+                        self.close_ready_at = (
+                            now + self.close_settle * self.latency_scale
+                        )
+                return True
+            if self.close_since is not None:
+                self.log("UI bersih -> lanjut kirim tombol mini-game")
+                self.close_since = None
+            self.close_ready_at = 0.0
+            if key:
+                self._on_key_prompt(now, key, score)
+                return True
+            if self.phase != self.BITE:
+                self.set_phase(
+                    self.BITE, now, "MINIGAME_ACTIVE: IKAN MENGGIGIT (huruf belum jelas)"
+                )
+                self.cur_key = None
+                self.last_press = -10.0
+            self.last_bite = now
+            self.last_bar = now
+            started = max(self.last_prompt, self.phase_time)
+            if (
+                now - started >= self.prompt_uncertain * self.latency_scale
+                and now - self.last_press >= self.retry_same * self.latency_scale
+            ):
+                guess = self._fallback_key(now)
+                self.cur_key = guess
+                self._press(guess, now)
+                self.bite_pressed = True
+                self.log(
+                    "Huruf tidak terbaca %.0f ms -> coba [%s] (%s)"
+                    % (
+                        (now - started) * 1000.0,
+                        guess,
+                        self._input_label(),
+                    )
+                )
+            return True
+        if bar == "mem":
+            if self.phase == self.BITE:
+                self._finish_bite(now, "bar MEMANCING kembali muncul")
+                return True
+            if self.phase in self.INVENTORY_PHASES or self.phase == self.OPEN_INV:
+                self.log(
+                    "MEMANCING terlihat saat buka tas -> batalkan tas (FISHING_WAIT)"
+                )
+                if self._chat_box_open(gray):
+                    self.act.press_key("ESC", self.key_hold)
+                self.open_wait = False
+                self.open_idx = len(self.open_seq)
+                self.pending_key = None
+            if self.phase != self.WAIT_BITE:
+                self.set_phase(
+                    self.WAIT_BITE, now, "FISHING_WAIT: bar MEMANCING terdeteksi"
+                )
+                self.bar_stage = "casting"
+            self.last_bar = now
+            return True
+        return False
 
     # ---- buka inventaris lewat chat ------------------------------------
     def _begin_cycle(self, now: float):
@@ -572,6 +782,9 @@ class Bot:
         self.post_armed = False
         self.post_attempt = 0
         self.post_done = []
+        self.pending_key = None
+        self.close_since = None
+        self.close_ready_at = 0.0
         self.log(
             'Siklus #%d: buka inventaris ("/%s") -> pakai umpan'
             % (self.cycle_count, self.cfg.get("inventory_command", "i"))
@@ -939,6 +1152,11 @@ class Bot:
     # ---- satu tick -----------------------------------------------------
     def _process(self, now: float, gray: np.ndarray):
         phase = self.phase
+        key, score = self._match_key(gray)
+        bar = self._match_bar(gray)
+        self._bar_now = bar
+        if self._minigame_priority(now, gray, key, score, bar):
+            return
 
         if phase in self.POST_PHASES or phase == self.VERIFY_RESET:
             if phase == self.POST_FISH_ALT:
@@ -950,12 +1168,6 @@ class Bot:
             else:
                 self._verify_reset(now, gray)
             return
-
-        if phase not in self.INVENTORY_PHASES:
-            key, score = self._match_key(gray)
-            if key:
-                self._on_key_prompt(now, key, score)
-                return
 
         if phase == self.OPEN_INV:
             self._opening_step(now, gray)
@@ -982,47 +1194,46 @@ class Bot:
             return
 
         if phase == self.WAIT_BITE:
-            bar = self._match_bar(gray)
+            bar = self._bar_now
+            if bar == "mem":
+                self.last_bar = now
+                self.bar_stage = "casting"
+                return
+            if bar == "bite":
+                self.last_bar = now
+                self.last_bite = now
+                self.bar_stage = "bite"
+                self.set_phase(
+                    self.BITE, now, "MINIGAME_ACTIVE: IKAN MENGGIGIT terdeteksi"
+                )
+                return
             if self.bar_stage == "pending":
-                if bar == "mem":
-                    self.last_bar = now
-                    self.bar_stage = "casting"
-                    self.log("Menunggu ikan (bar MEMANCING)")
-                elif bar == "bite":
-                    self.last_bar = now
-                    self.last_bite = now
-                    self.bar_stage = "bite"
-                    self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
-                elif now - self.phase_time > self.pending_timeout * self.latency_scale:
+                if now - self.phase_time > self.pending_timeout * self.latency_scale:
                     self._fail_cycle(
                         now, "bar MEMANCING tidak muncul setelah umpan dipakai"
                     )
-            else:
-                if bar == "mem":
-                    self.last_bar = now
-                elif bar == "bite":
-                    self.last_bar = now
-                    self.last_bite = now
-                    self.bar_stage = "bite"
-                    self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol acak)")
-                elif now - self.last_bar > self.cast_loss * self.latency_scale:
-                    self._fail_cycle(now, "bar MEMANCING hilang tanpa ikan menggigit")
+                return
+            if self.bar_stage == "grace":
+                if now - self.last_bar >= self.fishing_grace * self.latency_scale:
+                    self.log(
+                        "FISHING_WAIT selesai tanpa MEMANCING -> NEED_BAIT"
+                    )
+                    self.set_phase(self.IDLE, now)
+                return
+            if now - self.last_bar > self.cast_loss * self.latency_scale:
+                self._fail_cycle(now, "bar MEMANCING hilang tanpa ikan menggigit")
             return
 
         if phase == self.BITE:
-            bar = self._match_bar(gray)
-            if bar is not None:
+            bar = self._bar_now
+            if bar == "mem":
+                self._finish_bite(now, "bar MEMANCING kembali muncul")
+                return
+            if bar == "bite":
                 self.last_bite = now
                 return
-            if now - self.last_bite >= self.bite_gap * self.latency_scale:
-                self.catches += 1
-                self.cycle_failures = 0
-                self.cur_key = None
-                self.log("Mini-game selesai (total %d)" % self.catches)
-                if self.post_enabled:
-                    self._start_post_fish(now)
-                else:
-                    self.set_phase(self.RECAST, now)
+            if now - max(self.last_bite, self.last_press) >= self.bite_gap * self.latency_scale:
+                self._finish_bite(now, "prompt mini-game selesai")
             return
 
         if phase == self.RECAST:

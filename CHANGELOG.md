@@ -2,6 +2,15 @@
 
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
+## v1.3.1: Auto Fishing memprioritaskan mini-game dan memakai template baru
+
+- Auto Fishing kini memakai prioritas state yang tegas: mini-game aktif (`IKAN MENGGIGIT` atau prompt N/Y/ALT) lebih dulu, lalu fase menunggu ikan (`MEMANCING`), baru kemudian buka tas dan pakai umpan. Perintah `/i`, klik inventaris, dan klik umpan diblokir saat mini-game aktif.
+- Prompt mini-game dibaca dari layar dan tombol yang benar-benar terlihat yang ditekan. Chat atau inventaris ditutup lebih dulu sebelum tombol dikirim. Bila prompt tidak terbaca, bot memakai fallback `key_pool` setelah timeout, bukan urutan buta ALT/N/Y.
+- Input memakai scan code `SendInput` yang kompatibel DirectInput, dengan hold dan jeda antar tombol yang terukur, retry tombol yang sama, serta log untuk huruf terdeteksi, confidence, metode input, dan alasan skip.
+- Template HUD diregenerasi dari rekaman SA-MP 1918x1078 dan diberi fallback skala 0.90. ROI tombol dan bar diperlebar agar prompt `[N]`, `[Y]`, `[ALT]`, `MEMANCING`, dan `IKAN MENGGIGIT` terbaca pada resolusi rekaman.
+- Alur buka tas dan pakai umpan dibuat lebih cepat: settle inventaris, jumlah frame siap, jeda klik umpan, dan retry Gunakan diturunkan. `post_fish_enabled` dimatikan secara default karena urutan pasca-mancing buta sudah tidak dipakai.
+- Tes baru mencakup prioritas mini-game, penutupan chat/inventaris sebelum input, fallback prompt tidak terbaca, dan replay N/Y/ALT. Hasil otomatis: 415 passed, 5 skipped; replay video menekan N lalu Y tanpa klik dan tanpa kegagalan. Verifikasi manual GTA SA tetap belum dilakukan.
+
 ## v1.3.0: Update otomatis publik, Runner per skrip, dan Auto Fishing stabil
 
 ### Update otomatis publik dan notifikasi rilis

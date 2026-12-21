@@ -44,10 +44,10 @@ def test_original_fishing_scenarios_preserved(glitch):
         assert bot.actions[:6] == [
             (0.31, "key", "t"),
             (0.61, "key", "/"),
-            (0.74, "key", "i"),
-            (1.22, "key", "ENTER"),
-            (1.81, "click", 547, 392),
-            (2.8, "click", 1120, 534),
+            (0.72, "key", "i"),
+            (1.12, "key", "ENTER"),
+            (1.42, "click", 547, 392),
+            (2.21, "click", 1120, 534),
         ]
 
 

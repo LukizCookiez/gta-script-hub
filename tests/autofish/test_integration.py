@@ -78,7 +78,7 @@ def test_adapter_passes_config_modes_stop_and_exit_code(tmp_path):
 
     messages = []
     assert run(config, stop, "bait", runners={"bait": runner}, log=messages.append) == 0
-    assert calls[0][0]["chat_char_delay_ms"] == 130
+    assert calls[0][0]["chat_char_delay_ms"] == DEFAULT_CONFIG["chat_char_delay_ms"]
     assert any("dihentikan" in message.lower() for message in messages)
     stop.unlink()
 

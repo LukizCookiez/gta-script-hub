@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import numpy as np
 import pytest
@@ -200,126 +199,117 @@ def test_use_retry_reselects_worm_when_panel_stays_open(monkeypatch):
     assert bot.phase == bot.CLICK_USE
 
 
-def test_post_fish_alt_n_y_gated_ordered_and_retried(tmp_path):
-    bot, rec = make_bot(
-        post_fish_settle_ms=100,
-        post_fish_gap_ms=100,
-        post_fish_verify_ms=200,
-        post_fish_attempts=2,
-        post_fish_timeout_ms=2000,
-        reset_stable_ms=100,
-        post_fish_hold_ms=90,
-    )
-    state = {"key": "ALT"}
+def test_catch_returns_to_fishing_wait_without_blind_post_keys():
+    bot, rec = make_bot(post_fish_enabled=False)
     with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: None)
+        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+        bot.bite_pressed = True
+        bot.last_bite = 0.0
+        bot.set_phase(bot.BITE, 0.0)
+        step(bot, 0.8, blank_frame())
+        assert bot.catches == 1
+        assert bot.phase == bot.WAIT_BITE
+        assert rec.keys == []
+
+
+def test_fishing_wait_priority_prevents_bag_opening():
+    bot, rec = make_bot(cast_enabled=True, idle_delay_ms=300)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: "mem")
+        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
+        bot.phase = bot.IDLE
+        bot.phase_time = 0.0
+        step(bot, 10.0, blank_frame())
+        assert bot.phase == bot.WAIT_BITE
+        assert bot.cycle_count == 0
+        assert rec.clicks == []
+        assert rec.keys == []
+
+
+def test_priority_closes_inventory_before_sending_minigame_key():
+    bot, rec = make_bot()
+    cells, buttons = _rects()
+    state = {"inventory": True}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: "bite")
+        mp.setattr(bot, "_match_key", lambda gray: ("N", 0.95))
+        mp.setattr(bot, "_chat_box_open", lambda gray: False)
+        mp.setattr(
+            bot,
+            "_anchor_signature",
+            lambda gray: ("grid", 20) if state["inventory"] else None,
+        )
+        bot.set_phase(bot.SELECT_WORM, 0.0)
+        step(bot, 0.01, inventory_frame())
+        assert bot.phase == bot.SELECT_WORM
+        bx0, by0, bx1, by1 = buttons[3]
+        assert len(rec.clicks) == 1
+        assert rec.clicks[0][:2] == pytest.approx(
+            ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)
+        )
+        assert rec.keys == []
+        assert bot.pending_key == ("N", 0.95)
+
+        state["inventory"] = False
+        step(bot, 0.30, inventory_frame())
+        assert bot.phase == bot.BITE
+        assert [k for k, _h in rec.keys] == ["N"]
+        assert len(rec.clicks) == 1
+
+
+def test_chat_is_closed_before_minigame_key():
+    bot, rec = make_bot()
+    state = {"chat": True}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: "bite")
+        mp.setattr(bot, "_match_key", lambda gray: ("Y", 0.95))
+        mp.setattr(bot, "_chat_box_open", lambda gray: state["chat"])
+        mp.setattr(bot, "_anchor_signature", lambda gray: None)
+        bot.set_phase(bot.OPEN_INV, 0.0)
+        step(bot, 0.01, blank_frame())
+        assert [k for k, _h in rec.keys] == ["ESC"]
+
+        state["chat"] = False
+        step(bot, 0.30, blank_frame())
+        assert [k for k, _h in rec.keys] == ["ESC", "Y"]
+        assert bot.phase == bot.BITE
+
+
+def test_detected_letters_are_pressed_once_each():
+    bot, rec = make_bot(key_gap_ms=110, retry_same_key_ms=500)
+    state = {"key": "N"}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: "bite")
         mp.setattr(
             bot,
             "_match_key",
-            lambda gray: (state["key"], 0.9 if state["key"] else 0.0),
+            lambda gray: (state["key"], 0.95 if state["key"] else 0.0),
         )
-        mp.setattr(bot, "_match_bar", lambda gray: None)
         mp.setattr(bot, "_anchor_signature", lambda gray: None)
-
-        bot._start_post_fish(10.0)
-        step(bot, 10.05, blank_frame())
-        assert rec.keys == []
-
-        step(bot, 10.15, blank_frame())
-        assert [k for k, _h in rec.keys] == ["ALT"]
-        assert rec.keys[-1][1] == pytest.approx(bot.post_hold)
-        assert bot.phase == bot.POST_FISH_ALT
-
-        # Prompt belum berubah setelah post_verify -> retry ALT.
-        step(bot, 10.40, blank_frame())
-        assert [k for k, _h in rec.keys] == ["ALT", "ALT"]
-        assert bot.phase == bot.POST_FISH_ALT
-
-        # Prompt berganti ke N -> maju ke POST_FISH_N, kirim setelah gap.
-        state["key"] = "N"
-        step(bot, 10.45, blank_frame())
-        assert bot.phase == bot.POST_FISH_N
-        step(bot, 10.50, blank_frame())
-        assert len(rec.keys) == 2
-        step(bot, 10.60, blank_frame())
-        assert [k for k, _h in rec.keys][-1] == "N"
-
+        step(bot, 1.00, blank_frame())
         state["key"] = "Y"
-        step(bot, 10.65, blank_frame())
-        assert bot.phase == bot.POST_FISH_Y
-        step(bot, 10.70, blank_frame())
-        assert len(rec.keys) == 3
-        step(bot, 10.80, blank_frame())
-        assert [k for k, _h in rec.keys][-1] == "Y"
-        assert bot.phase == bot.POST_FISH_Y
-
-        state["key"] = None
-        step(bot, 10.85, blank_frame())
-        assert bot.phase == bot.VERIFY_RESET
-        assert bot.post_done == ["ALT", "N", "Y"]
-
-        step(bot, 10.90, blank_frame())
-        assert bot.phase == bot.VERIFY_RESET
-        step(bot, 11.05, blank_frame())
-        assert bot.phase == bot.RECAST
-
-    names = [k for k, _h in rec.keys]
-    assert names == ["ALT", "ALT", "N", "Y"]
-    assert all(hold == pytest.approx(bot.post_hold) for _k, hold in rec.keys)
-    phase_sequence = [tr["to"] for tr in bot.transitions]
-    for expected in (
-        bot.POST_FISH_ALT,
-        bot.POST_FISH_N,
-        bot.POST_FISH_Y,
-        bot.VERIFY_RESET,
-        bot.RECAST,
-    ):
-        assert expected in phase_sequence
-    assert phase_sequence.index(bot.POST_FISH_ALT) < phase_sequence.index(bot.POST_FISH_N)
-    assert phase_sequence.index(bot.POST_FISH_N) < phase_sequence.index(bot.POST_FISH_Y)
-
-    diag = bot.save_diagnostics(tmp_path / "diag.json")
-    payload = json.loads(diag.read_text(encoding="utf-8"))
-    assert payload["post_done"] == ["ALT", "N", "Y"]
-    assert [name for _t, name in payload["press_log"]] == ["ALT", "ALT", "N", "Y"]
-    assert payload["metrics"]["width"] == W
-    assert payload["transitions"][-1]["to"] == bot.RECAST
+        step(bot, 1.20, blank_frame())
+        state["key"] = "ALT"
+        step(bot, 1.40, blank_frame())
+        assert [k for k, _h in rec.keys] == ["N", "Y", "ALT"]
+        assert bot.key_presses == 3
 
 
-def test_post_fish_skipped_when_prompt_absent():
-    bot, rec = make_bot(post_fish_settle_ms=100, post_fish_timeout_ms=2000)
+def test_uncertain_prompt_falls_back_to_pool_after_timeout():
+    bot, rec = make_bot(prompt_uncertain_ms=200, retry_same_key_ms=150)
     with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bot, "_match_bar", lambda gray: "bite")
         mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
-        mp.setattr(bot, "_match_bar", lambda gray: None)
         mp.setattr(bot, "_anchor_signature", lambda gray: None)
-        bot._start_post_fish(0.0)
-        step(bot, 0.05, blank_frame())
-        assert bot.phase == bot.POST_FISH_ALT
-        step(bot, 0.20, blank_frame())
-        assert bot.phase == bot.VERIFY_RESET
-        assert rec.keys == []
-        assert bot.key_presses == 0
-
-
-def test_catch_goes_to_post_fish_or_recast_when_disabled():
-    bot, _rec = make_bot(post_fish_enabled=False)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot, "_match_bar", lambda gray: None)
-        mp.setattr(bot, "_match_key", lambda gray: (None, 0.0))
-        bot.last_bite = 0.0
         bot.set_phase(bot.BITE, 0.0)
-        step(bot, 0.5, blank_frame())
-        assert bot.catches == 1
-        assert bot.phase == bot.RECAST
-
-    bot2, _rec2 = make_bot(post_fish_enabled=True)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(bot2, "_match_bar", lambda gray: None)
-        mp.setattr(bot2, "_match_key", lambda gray: (None, 0.0))
-        bot2.last_bite = 0.0
-        bot2.set_phase(bot2.BITE, 0.0)
-        step(bot2, 0.5, blank_frame())
-        assert bot2.catches == 1
-        assert bot2.phase == bot2.POST_FISH_ALT
+        bot.last_prompt = 0.0
+        bot.last_bite = 0.0
+        step(bot, 0.25, blank_frame())
+        assert [k for k, _h in rec.keys] == ["N"]
+        step(bot, 0.50, blank_frame())
+        assert [k for k, _h in rec.keys] == ["N", "Y"]
+        assert [k for _t, k in bot.press_log] == ["N", "Y"]
 
 
 def test_idle_respects_cast_toggle_and_delay():
@@ -384,6 +374,8 @@ def test_key_prompt_spam_guard_retries_only_after_interval():
     assert [k for k, _h in rec.keys] == ["N", "N"]
 
     bot._on_key_prompt(1.71, "Y", 0.95)
+    assert [k for k, _h in rec.keys] == ["N", "N"]
+    bot._on_key_prompt(1.90, "Y", 0.95)
     assert [k for k, _h in rec.keys] == ["N", "N", "Y"]
     assert bot.cur_key == "Y"
     assert bot.key_presses == 3

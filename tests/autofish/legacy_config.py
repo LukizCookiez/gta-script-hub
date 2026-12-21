@@ -47,7 +47,7 @@ def main():
         cfg = load_config(p_bad, log=warns.append)
         assert "kunci_asing" not in cfg
         assert cfg["key_hold_ms"] == 500
-        assert cfg["chat_t_delay_ms"] == 300
+        assert cfg["chat_t_delay_ms"] == DEFAULT_CONFIG["chat_t_delay_ms"]
         assert cfg["open_attempts"] == 1
         assert cfg["match_threshold"] == 0.99
         assert cfg["inventory_command"] == "i"
