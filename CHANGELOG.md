@@ -2,6 +2,15 @@
 
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
+## v1.3.3: Auto Fishing prompt lebih akurat dan retry terkendali
+
+- Pembaca prompt `N`/`Y`/`ALT` memakai skala HUD 4:3 dan ambang confidence; crop debug `key_stuck_*.png` disimpan setelah 3 retry tanpa perubahan.
+- Retry tombol mini-game dibatasi `key_retry_max` dengan backoff, interval maksimum, dan jeda reset `key_stuck_reset_ms`; parameter baru tersedia di Config Editor.
+- Guard fokus mengabaikan proses hub sendiri dan menghentikan input serta timer bot saat jendela game tidak aktif.
+- Alur inventaris `Cacing` -> seleksi -> `Gunakan` memakai anchor dari template yang cocok dan verifikasi seleksi lebih konsisten di 4:3.
+- Metadata varian template diperbaiki agar skala mendekati 1.0 tidak memicu `IndexError`; ditambah regression test log lapangan, prompt, dan fixture 1280x1024.
+- Verifikasi: 494 tes lulus, 5 dilewati; `ruff` dan `compileall` bersih; live 1280x1024 2 ikan, 0 gagal, 47 tekanan; 76/76 prompt offline benar. Live 1024x768 belum diuji.
+
 ## v1.3.2: Auto Fishing kembali ke alur macro dan verifikasi inventaris
 
 - State machine Auto Fishing kembali memakai alur `macro-sanandreas`: buka inventaris lewat chat `/i`, klik **Cacing**, klik **Gunakan**, tunggu bar `MEMANCING`, lalu baca prompt mini-game dan tekan tombol `N`/`Y`/`ALT` yang benar-benar terlihat. Alur prioritas v1.3.1 yang lama tidak dipakai lagi.

@@ -1,5 +1,25 @@
 # Verifikasi rilis
 
+## Verifikasi lokal 1.3.3
+
+Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Ruff | `ruff check autofish tests\autofish` lulus |
+| Compile | `python -m compileall -q autofish` lulus |
+| Suite pytest | 494 lulus, 5 dilewati |
+| Prompt offline | 168 frame live 1280x1024: 76/76 prompt terbaca benar, 76 bar `bite`, 0 low-confidence, confidence minimum 0.903 |
+| Verifikasi live 1280x1024 | Mode penuh via source: 2 ikan, 0 gagal, 47 tekanan tombol, tanpa error tick; retry/backoff dan crop prompt macet berjalan |
+| Regresi | `IndexError` varian template mendekati skala 1.0 diperbaiki dan ditambah regression test |
+
+### Belum diverifikasi
+
+- Live test 1024x768 dan 1280x800 belum dijalankan.
+- Build lokal 1.3.3 dan installer Inno Setup belum dijalankan di mesin lokal karena `ISCC.exe` tidak tersedia; build dan verifikasi installer berjalan di CI.
+- Build belum ditandatangani sertifikat code-signing; jalur signing dengan sertifikat nyata belum diuji.
+- Status run CI dan aset Release v1.3.3 baru dapat dicatat setelah tag di-push.
+
 ## Verifikasi lokal 1.3.2
 
 Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.
