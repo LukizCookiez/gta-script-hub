@@ -2,7 +2,7 @@
 
 Launcher desktop Windows untuk mengelola banyak skrip Python dari satu dashboard. Tersedia Run, Stop, Restart, retry saat crash, live console, import skrip, editor config, dan profil lokal dengan preset terpisah.
 
-Untuk pengguna, gunakan installer dari [Releases publik](https://github.com/LukizCookiez/gta-script-hub/releases) tanpa perlu login GitHub. Rilis terbaru adalah `1.3.3`: unduh `GTA-Script-Hub-Setup-1.3.3.exe`, `SHA256SUMS`, `SHA256SUMS.txt`, `update-manifest.json`, dan `build-info.json`, cocokkan hash, lalu jalankan setup. Versi `v1.0.0` sampai `v1.2.0` berstatus beta. Python tidak diperlukan. Installer memasang aplikasi per pengguna dan menawarkan bootstrapper Microsoft bila WebView2 belum tersedia; pengunduhan runtime memerlukan internet. Build belum ditandatangani sertifikat code-signing dan dapat memunculkan peringatan SmartScreen. Lihat [panduan uji laptop](docs/CLIENT_TESTING.md) sebelum memasang.
+Untuk pengguna, gunakan installer dari [Releases publik](https://github.com/LukizCookiez/gta-script-hub/releases) tanpa perlu login GitHub. Rilis terbaru adalah `1.3.4`: unduh `GTA-Script-Hub-Setup-1.3.4.exe`, `SHA256SUMS`, `SHA256SUMS.txt`, `update-manifest.json`, dan `build-info.json`, cocokkan hash, lalu jalankan setup. Versi `v1.0.0` sampai `v1.2.0` berstatus beta. Python tidak diperlukan. Installer memasang aplikasi per pengguna dan menawarkan bootstrapper Microsoft bila WebView2 belum tersedia; pengunduhan runtime memerlukan internet. Build belum ditandatangani sertifikat code-signing dan dapat memunculkan peringatan SmartScreen. Lihat [panduan uji laptop](docs/CLIENT_TESTING.md) sebelum memasang.
 
 Developer tetap dapat membuat satu executable portable `gta-script-hub.exe` pada root melalui `build.bat`. Tutup launcher dan worker sebelum mengganti file tersebut. Sumber versi aplikasi adalah `APP_VERSION` pada `launcher/version.py`. Rilis dari CI dan pengujian manual laptop tetap dicatat terpisah; pengujian di laptop pengguna belum dinyatakan selesai oleh panduan ini.
 
@@ -31,7 +31,7 @@ Alur ini masih memerlukan [pengujian laptop online/offline dan upgrade lintas ve
 
 `Ctrl+K` membuka pencarian skrip. Favorit mengikuti profil aktif. Export log menulis file ke folder `exports` pada data aplikasi. Clear hanya membersihkan tampilan; export tetap mengambil riwayat engine yang tersimpan di memori.
 
-Indikator topbar memeriksa keberadaan nama pada `target_process`. Target engine fishing diatur terpisah melalui `autofish.target_processes`; default `gta_sa.exe` dan `vmware.exe` agar bot dapat berjalan saat jendela VMware host berada di depan. Bot hanya bekerja ketika jendela proses target berada di depan. Indikator topbar **bukan pemeriksaan koneksi jaringan ke Arsy Asia GTA**. CPU berasal dari penggunaan sistem; angka RAM menjumlahkan proses launcher dan worker langsung, tidak termasuk seluruh proses render WebView2.
+Indikator topbar memeriksa keberadaan nama pada `target_process`. Target engine fishing diatur terpisah melalui `autofish.target_processes`; default `gta_sa.exe` dan `vmware.exe` agar bot dapat berjalan saat jendela VMware host berada di depan. Bot hanya bekerja ketika jendela proses target berada di depan. Indikator topbar **bukan pemeriksaan koneksi jaringan ke server game**. CPU berasal dari penggunaan sistem; angka RAM menjumlahkan proses launcher dan worker langsung, tidak termasuk seluruh proses render WebView2.
 
 ## Stack
 
@@ -135,7 +135,7 @@ gta-script-hub/
 build.bat
 ```
 
-Script menyiapkan dependency, menjalankan PyInstaller dengan `tools/gta-script-hub.spec`, lalu menguji worker frozen menggunakan data sementara. Hasil berada di `gta-script-hub.exe` pada root; file perantara berada di `artifacts/build/`. Build memakai `console=False`, sehingga tidak membuka CMD untuk setiap worker. Aset dan modul bawaan masuk ke bundle; data pengguna berada di luar bundle.
+Script menyiapkan dependency, menjalankan PyInstaller dengan `tools/gta-script-hub.spec`, lalu menguji worker frozen menggunakan data sementara. Hasil berada di `gta-script-hub.exe` pada root; file perantara berada di `artifacts/build/`. Build memakai `console=False`, sehingga tidak membuka CMD untuk setiap worker. Spec hanya membundel daftar file generik yang diizinkan; `tools/verify_build.py` memeriksa arsip `.exe` agar tidak memuat profil, preset pribadi, log, atau file runtime lain, lalu memastikan smoke test menulis hanya ke folder data terisolasi.
 
 Tutup launcher dan worker sebelum build agar Windows mengizinkan file utama ditimpa. `build.bat` tidak menerima argumen lokasi output. Setiap build memperbarui file utama yang sama; versi kode disimpan melalui Git.
 
@@ -179,6 +179,7 @@ config.json                         # Default untuk profil baru/reset
 profiles.json                       # Metadata dan profil aktif
 profiles/<id>/config.json            # Preset + favorite_scripts
 scripts.json                        # Registry lokal
+autofish-config.json                 # Config standalone Auto Fishing (disalin dari seed bundle)
 scripts/custom-<id>.py               # Salinan script hasil import
 assets/autofish/*.png                # Template editable; startup tidak menimpa file yang ada
 scripts.before-autofish-v1.bak       # Backup sebelum upgrade entri fishing lama

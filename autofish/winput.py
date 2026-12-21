@@ -77,8 +77,13 @@ SM_CYVIRTUALSCREEN = 79
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 GA_ROOT = 2
 GA_ROOTOWNER = 3
+SW_SHOW = 5
+SW_MINIMIZE = 6
+SW_RESTORE = 9
 
-INPUT_MODE = "scan"  # "scan" = DirectInput-friendly, "vk" = virtual key lama
+# "vk" mengirim VK + scancode sekaligus (perilaku yang terbukti diterima game);
+# "scan" hanya scancode dan dipertahankan sebagai mode low-level/legacy.
+INPUT_MODE = "vk"
 _DPI_MODE = None
 
 user32.SendInput.argtypes = (wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
@@ -93,6 +98,27 @@ user32.GetAncestor.restype = wt.HWND
 user32.GetClientRect.argtypes = (wt.HWND, ctypes.POINTER(wt.RECT))
 user32.ClientToScreen.argtypes = (wt.HWND, ctypes.POINTER(wt.POINT))
 user32.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
+user32.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.IsWindow.argtypes = (wt.HWND,)
+user32.IsWindow.restype = wt.BOOL
+user32.IsWindowVisible.argtypes = (wt.HWND,)
+user32.IsWindowVisible.restype = wt.BOOL
+user32.IsIconic.argtypes = (wt.HWND,)
+user32.IsIconic.restype = wt.BOOL
+user32.ShowWindow.argtypes = (wt.HWND, ctypes.c_int)
+user32.ShowWindow.restype = wt.BOOL
+user32.ShowWindowAsync.argtypes = (wt.HWND, ctypes.c_int)
+user32.ShowWindowAsync.restype = wt.BOOL
+user32.SetForegroundWindow.argtypes = (wt.HWND,)
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.BringWindowToTop.argtypes = (wt.HWND,)
+user32.BringWindowToTop.restype = wt.BOOL
+user32.SetFocus.argtypes = (wt.HWND,)
+user32.SetFocus.restype = wt.HWND
+user32.AttachThreadInput.argtypes = (wt.DWORD, wt.DWORD, wt.BOOL)
+user32.AttachThreadInput.restype = wt.BOOL
+kernel32.GetCurrentThreadId.restype = wt.DWORD
 kernel32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
 kernel32.OpenProcess.restype = wt.HANDLE
 kernel32.QueryFullProcessImageNameW.argtypes = (
@@ -159,14 +185,17 @@ def key_spec(name: str):
 
 
 def _send_input(inp: INPUT):
-    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    try:
+        return int(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))) > 0
+    except Exception:
+        return False
 
 
 def set_input_mode(mode: str) -> str:
-    """Pilih metode keystroke: 'scan' (DirectInput) atau 'vk' (virtual key)."""
+    """Pilih metode keystroke: 'vk' (VK + scancode, default) atau 'scan'."""
     global INPUT_MODE
     text = str(mode or "").strip().lower()
-    INPUT_MODE = "vk" if text == "vk" else "scan"
+    INPUT_MODE = "scan" if text == "scan" else "vk"
     return INPUT_MODE
 
 
@@ -180,12 +209,12 @@ def _keyboard_input(vk: int, scan: int, flags: int) -> INPUT:
     return inp
 
 
-def send_key(name: str, hold: float = 0.08):
-    """Tekan tombol dengan hold yang cukup agar terbaca SA-MP/DirectInput.
+def send_key(name: str, hold: float = 0.055):
+    """Tekan tombol dengan VK + scancode (default) agar terbaca game.
 
-    Mode default 'scan' mengirim KEYEVENTF_SCANCODE tanpa virtual key, sehingga
-    game yang membaca DirectInput tetap menerima tombol walau layout keyboard
-    berbeda. Mode 'vk' mempertahankan perilaku lama untuk kompatibilitas.
+    Mode 'vk' mengirim virtual key beserta scancode tanpa flag KEYEVENTF_SCANCODE,
+    sama seperti perilaku macro yang terbukti bekerja di game. Mode 'scan' hanya
+    mengirim scancode untuk kompatibilitas low-level/legacy.
     """
     vk, scan, ext = key_spec(name)
     base = KEYEVENTF_EXTENDEDKEY if ext else 0
@@ -196,11 +225,12 @@ def send_key(name: str, hold: float = 0.08):
         down = _keyboard_input(vk, scan, base)
         up = _keyboard_input(vk, scan, base | KEYEVENTF_KEYUP)
     hold = max(0.001, float(hold))
-    _send_input(down)
+    down_ok = _send_input(down)
     try:
         time.sleep(hold)
     finally:
-        _send_input(up)
+        up_ok = _send_input(up)
+    return down_ok is not False and up_ok is not False
 
 
 def press_sequence(keys, hold: float = 0.08, gap: float = 0.12):
@@ -254,11 +284,12 @@ def send_click(x: float, y: float, hold: float = 0.045, settle: float = 0.05):
     up.mi = MOUSEINPUT(
         dx=0, dy=0, mouseData=0, dwFlags=MOUSEEVENTF_LEFTUP, time=0, dwExtraInfo=0
     )
-    _send_input(dn)
+    down_ok = _send_input(dn)
     try:
         time.sleep(max(0.001, float(hold)))
     finally:
-        _send_input(up)
+        up_ok = _send_input(up)
+    return down_ok is not False and up_ok is not False
 
 
 def window_process_name(hwnd) -> str | None:
@@ -277,6 +308,15 @@ def window_process_name(hwnd) -> str | None:
     finally:
         kernel32.CloseHandle(handle)
     return None
+
+
+def _window_title(hwnd) -> str:
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, buf, 512)
+        return buf.value
+    except Exception:
+        return ""
 
 
 def foreground_process_name() -> str | None:
@@ -384,6 +424,132 @@ def foreground_game_rect(targets):
     if name not in wanted:
         return None
     return client_rect(root)
+
+
+def _window_pid(hwnd):
+    pid = wt.DWORD(0)
+    try:
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    except Exception:
+        return None
+    return int(pid.value) if pid.value else None
+
+
+_PYTHON_PROCESS_NAMES = frozenset({"python.exe", "pythonw.exe"})
+
+
+def _is_hub_window(hwnd, own_pid: int, hub_names) -> bool:
+    """True hanya untuk jendela hub/aplikasi sendiri, bukan proses asing."""
+    if _window_pid(hwnd) == own_pid:
+        return True
+    name = window_process_name(hwnd)
+    if name in hub_names:
+        return True
+    # Mode source/dev: hub (webview) dan worker berjalan di proses Python
+    # terpisah, sehingga pid berbeda; judul jendela hub memuat "gta-script-hub".
+    if name in _PYTHON_PROCESS_NAMES:
+        return "gta-script-hub" in _window_title(hwnd).lower()
+    return False
+
+
+def minimize_hub_windows() -> int:
+    """Minimize hanya jendela hub/proses sendiri yang terlihat.
+
+    Jendela proses lain (Discord, Explorer, dsb.) tidak pernah disentuh.
+    """
+    own_pid = os.getpid()
+    hub_names = set(OWN_PROCESS_NAMES)
+    minimized = 0
+    seen = set()
+    for hwnd in _top_level_windows():
+        root = _root_window(hwnd)
+        if not root or root in seen:
+            continue
+        seen.add(root)
+        try:
+            if not user32.IsWindowVisible(root) or user32.IsIconic(root):
+                continue
+            if not _is_hub_window(root, own_pid, hub_names):
+                continue
+            if user32.ShowWindow(root, SW_MINIMIZE):
+                minimized += 1
+        except Exception:
+            continue
+    return minimized
+
+
+def _is_foreground_root(hwnd) -> bool:
+    try:
+        fg = user32.GetForegroundWindow()
+        return bool(fg) and _root_window(fg) == hwnd
+    except Exception:
+        return False
+
+
+def force_foreground(hwnd) -> bool:
+    """Bawa hwnd game yang sudah lolos allowlist menjadi foreground."""
+    if not hwnd or not window_alive(hwnd):
+        return False
+    if _is_foreground_root(hwnd):
+        return True
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.ShowWindowAsync(hwnd, SW_SHOW)
+    except Exception:
+        pass
+    try:
+        user32.BringWindowToTop(hwnd)
+        if user32.SetForegroundWindow(hwnd) and _is_foreground_root(hwnd):
+            return True
+    except Exception:
+        pass
+    # Bypass foreground lock Windows dengan menempelkan thread input.
+    cur_tid = 0
+    attached = []
+    try:
+        cur_tid = int(kernel32.GetCurrentThreadId())
+        fg = user32.GetForegroundWindow()
+        fg_root = _root_window(fg) if fg else None
+        target_tid = int(user32.GetWindowThreadProcessId(hwnd, None) or 0)
+        fg_tid = (
+            int(user32.GetWindowThreadProcessId(fg_root, None) or 0)
+            if fg_root and fg_root != hwnd
+            else 0
+        )
+        for tid in (fg_tid, target_tid):
+            if tid and tid != cur_tid and tid not in attached:
+                if user32.AttachThreadInput(cur_tid, tid, True):
+                    attached.append(tid)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+    except Exception:
+        pass
+    finally:
+        for tid in attached:
+            try:
+                user32.AttachThreadInput(cur_tid, tid, False)
+            except Exception:
+                pass
+    return _is_foreground_root(hwnd)
+
+
+def activate_game_window(targets) -> bool:
+    """Fokuskan jendela game dari daftar target, tanpa menyentuh proses asing.
+
+    Bila jendela game ditemukan, jendela hub sendiri diminimalkan lebih dulu
+    agar tidak menutupi/mencuri fokus. Bila game tidak ditemukan, tidak ada
+    jendela yang diubah.
+    """
+    hwnd = find_game_window(targets)
+    if not hwnd:
+        return False
+    if _is_foreground_root(hwnd):
+        return True
+    minimize_hub_windows()
+    force_foreground(hwnd)
+    return _is_foreground_root(hwnd)
 
 
 def key_down(vk: int) -> bool:

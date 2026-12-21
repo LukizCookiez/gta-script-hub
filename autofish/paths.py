@@ -33,13 +33,13 @@ def asset_dir() -> Path:
 
 
 def config_path() -> Path:
-    """Worker reads its immutable snapshot; standalone calls use the migrated reference."""
+    """Worker reads its immutable snapshot; standalone calls use per-user config."""
     snapshot = os.environ.get("GTA_HUB_CONFIG")
-    return (
-        Path(snapshot).resolve()
-        if snapshot
-        else bundle_dir() / "data" / "autofish-config.json"
-    )
+    if snapshot:
+        return Path(snapshot).resolve()
+    from launcher.paths import ensure_user_file
+
+    return ensure_user_file("autofish-config.json")
 
 
 def debug_dir() -> Path:

@@ -120,7 +120,7 @@ def main() -> int:
         "--input-mode",
         choices=("scan", "vk"),
         default=None,
-        help="Metode keystroke: scan (DirectInput, default) atau vk.",
+        help="Metode keystroke: vk (VK + scancode, default) atau scan.",
     )
     parser.add_argument(
         "--debug-overlay",

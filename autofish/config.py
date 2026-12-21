@@ -39,9 +39,7 @@ DEFAULT_CONFIG = {
     # verifikasi & timing adaptif inventaris
     "inv_settle_ms": 120,
     "inv_ready_frames": 1,
-    "worm_select_retries": 2,
     "worm_click_hold_ms": 70,
-    "worm_verify_timeout_ms": 700,
     "use_verify_timeout_ms": 1200,
     "phase_stuck_timeout_ms": 6000,
     "window_grace_ms": 500,
@@ -56,10 +54,6 @@ DEFAULT_CONFIG = {
     "reset_stable_ms": 350,
     # mini-game
     "retry_same_key_ms": 550,
-    "key_retry_max": 3,
-    "key_retry_backoff_ms": 350,
-    "key_retry_max_interval_ms": 2000,
-    "key_stuck_reset_ms": 1500,
     "bite_end_gap_ms": 450,
     # prioritas state
     "prompt_uncertain_ms": 900,
@@ -79,8 +73,21 @@ DEFAULT_CONFIG = {
     "widescreen": "auto",
     "calibration_profiles": {},
     "debug_overlay": False,
-    "input_mode": "scan",
+    "input_mode": "vk",
 }
+
+# Keys shipped by v1.3.3 that no longer control behavior. Existing profiles may
+# still contain them; ignore and strip them on save instead of rejecting the profile.
+LEGACY_FISHING_KEYS = frozenset(
+    {
+        "worm_select_retries",
+        "worm_verify_timeout_ms",
+        "key_retry_max",
+        "key_retry_backoff_ms",
+        "key_retry_max_interval_ms",
+        "key_stuck_reset_ms",
+    }
+)
 
 _INT_LIMITS = {
     "key_hold_ms": (10, 500),
@@ -97,9 +104,7 @@ _INT_LIMITS = {
     "inv_ready_timeout_ms": (1000, 30000),
     "inv_settle_ms": (0, 3000),
     "inv_ready_frames": (1, 10),
-    "worm_select_retries": (0, 5),
     "worm_click_hold_ms": (10, 500),
-    "worm_verify_timeout_ms": (100, 5000),
     "use_verify_timeout_ms": (200, 8000),
     "phase_stuck_timeout_ms": (1000, 60000),
     "window_grace_ms": (0, 5000),
@@ -111,10 +116,6 @@ _INT_LIMITS = {
     "post_fish_timeout_ms": (300, 15000),
     "reset_stable_ms": (0, 3000),
     "retry_same_key_ms": (150, 3000),
-    "key_retry_max": (0, 10),
-    "key_retry_backoff_ms": (50, 2000),
-    "key_retry_max_interval_ms": (300, 5000),
-    "key_stuck_reset_ms": (500, 10000),
     "bite_end_gap_ms": (100, 3000),
     "prompt_uncertain_ms": (200, 5000),
     "fishing_grace_ms": (300, 8000),
@@ -136,7 +137,7 @@ _BOOL_KEYS = (
     "post_fish_enabled",
 )
 _WIDESCREEN_VALUES = ("auto", "on", "off")
-_INPUT_MODES = ("scan", "vk")
+_INPUT_MODES = ("vk",)
 _HOTKEY_RE = re.compile(
     r"^(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9]|ALT|CTRL|SHIFT|SPACE|ENTER|ESC|TAB)$", re.I
 )
@@ -291,11 +292,12 @@ def normalize_config(raw, log=None) -> dict:
     if "input_mode" in raw:
         value = raw.get("input_mode")
         text = value.strip().lower() if isinstance(value, str) else ""
-        if text in _INPUT_MODES:
-            cfg["input_mode"] = text
-        else:
-            _say(log, "config: input_mode harus 'scan' atau 'vk', pakai 'scan'")
-            cfg["input_mode"] = "scan"
+        if text == "scan":
+            # Nilai default lama: scancode-only diabaikan game. Migrasi ke vk.
+            _say(log, "config: input_mode 'scan' legacy -> pakai 'vk'")
+        elif text not in _INPUT_MODES:
+            _say(log, "config: input_mode tidak valid, pakai 'vk'")
+        cfg["input_mode"] = "vk"
 
     if "calibration_profiles" in raw:
         profiles = raw.get("calibration_profiles")

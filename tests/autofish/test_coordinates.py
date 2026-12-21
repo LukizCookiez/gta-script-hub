@@ -135,7 +135,7 @@ def test_send_key_scan_code_alt(monkeypatch):
         assert up.ki.dwFlags & winput.KEYEVENTF_KEYUP
         assert up.ki.wScan == 0x38
     finally:
-        winput.set_input_mode("scan")
+        winput.set_input_mode("vk")
 
 
 def test_send_key_vk_mode_keeps_virtual_key(monkeypatch):
@@ -148,15 +148,31 @@ def test_send_key_vk_mode_keeps_virtual_key(monkeypatch):
         assert sent[0].ki.wVk == winput.key_spec("N")[0]
         assert not sent[0].ki.dwFlags & winput.KEYEVENTF_SCANCODE
     finally:
-        winput.set_input_mode("scan")
+        winput.set_input_mode("vk")
 
 
-def test_input_mode_config_normalization():
-    assert normalize_config({})["input_mode"] == "scan"
+def test_default_input_mode_is_vk_with_scancode(monkeypatch):
+    sent = []
+    monkeypatch.setattr(winput, "_send_input", lambda inp: sent.append(inp))
+    monkeypatch.setattr(winput.time, "sleep", lambda _s: None)
+    winput.set_input_mode("vk")
+    try:
+        assert winput.INPUT_MODE == "vk"
+        winput.send_key("N")
+        assert sent[0].ki.wVk == winput.key_spec("N")[0]
+        assert sent[0].ki.wScan == winput.key_spec("N")[1]
+        assert not sent[0].ki.dwFlags & winput.KEYEVENTF_SCANCODE
+    finally:
+        winput.set_input_mode("vk")
+
+
+def test_input_mode_config_normalization_migrates_legacy_scan():
+    assert normalize_config({})["input_mode"] == "vk"
     assert normalize_config({"input_mode": "VK"})["input_mode"] == "vk"
-    assert normalize_config({"input_mode": "scan"})["input_mode"] == "scan"
-    assert normalize_config({"input_mode": "bogus"})["input_mode"] == "scan"
-    assert normalize_config({"input_mode": None})["input_mode"] == "scan"
+    # 'scan' adalah default lama yang diabaikan game; profil lama harus pulih.
+    assert normalize_config({"input_mode": "scan"})["input_mode"] == "vk"
+    assert normalize_config({"input_mode": "bogus"})["input_mode"] == "vk"
+    assert normalize_config({"input_mode": None})["input_mode"] == "vk"
 
 
 def test_press_sequence_alt_n_y_order_and_gap(monkeypatch):

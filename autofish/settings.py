@@ -5,7 +5,7 @@ import re
 from copy import deepcopy
 
 from .calibration import validate_profiles
-from .config import _BOOL_KEYS, _INT_LIMITS, _HOTKEY_RE
+from .config import _BOOL_KEYS, _INT_LIMITS, _HOTKEY_RE, LEGACY_FISHING_KEYS
 from .paths import asset_dir, bundle_dir
 from launcher.storage import read_json
 
@@ -25,9 +25,17 @@ FISHING_DEFAULTS = {
 
 
 def validate_settings(raw: object) -> dict:
-    if not isinstance(raw, dict) or set(raw) - set(FISHING_DEFAULTS):
+    if not isinstance(raw, dict):
         raise ValueError("autofish harus objek dengan key yang dikenal.")
-    result = {**deepcopy(FISHING_DEFAULTS), **deepcopy(raw)}
+    unknown = set(raw) - set(FISHING_DEFAULTS) - LEGACY_FISHING_KEYS
+    if unknown:
+        raise ValueError("autofish harus objek dengan key yang dikenal.")
+    active = {
+        key: deepcopy(value)
+        for key, value in raw.items()
+        if key not in LEGACY_FISHING_KEYS
+    }
+    result = {**deepcopy(FISHING_DEFAULTS), **active}
     for key, (minimum, maximum) in _INT_LIMITS.items():
         if key in SHARED_KEYS:
             continue
@@ -49,7 +57,8 @@ def validate_settings(raw: object) -> dict:
     mode = result.get("input_mode")
     if not isinstance(mode, str) or mode.strip().lower() not in ("scan", "vk"):
         raise ValueError("autofish.input_mode harus 'scan' atau 'vk'.")
-    result["input_mode"] = mode.strip().lower()
+    # 'scan' adalah default lama yang diabaikan game; selalu pakai VK + scancode.
+    result["input_mode"] = "vk"
     try:
         result["calibration_profiles"] = validate_profiles(
             result.get("calibration_profiles", {})

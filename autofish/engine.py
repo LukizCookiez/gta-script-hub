@@ -49,6 +49,41 @@ def _stamp(msg: str) -> str:
     return "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
 
 
+def _try_activate_game(targets, log=None, state=None) -> bool:
+    """Fokuskan jendela game lewat allowlist proses; aman bila gagal.
+
+    ``state`` menyimpan hasil percobaan terakhir agar log tidak berulang tiap
+    0.5 dtk; reset ke None setiap fokus game kembali normal.
+    """
+    activate = getattr(winput, "activate_game_window", None)
+    ok = False
+    if activate is not None:
+        try:
+            ok = bool(activate(targets))
+        except Exception:
+            ok = False
+    if state is not None:
+        previous = state.get("ok")
+        if previous is None or previous != ok:
+            state["ok"] = ok
+            if log is not None:
+                if ok:
+                    log(
+                        _stamp(
+                            "Jendela game difokuskan otomatis"
+                            " (hub diminimalkan bila perlu)"
+                        )
+                    )
+                else:
+                    log(
+                        _stamp(
+                            "Fokus otomatis gagal; pastikan jendela game"
+                            " tidak tertutup aplikasi lain"
+                        )
+                    )
+    return ok
+
+
 def _logger(log):
     return log or (lambda msg: print(msg, flush=True))
 
@@ -158,7 +193,7 @@ async def _run_live_loop(
     if sink is not None:
         bot.debug_sink = sink
     pacer = _pacer_for(cfg)
-    input_mode = winput.set_input_mode(cfg.get("input_mode", "scan"))
+    input_mode = winput.set_input_mode(cfg.get("input_mode", "vk"))
     toggle_name = cfg.get("hotkey_toggle", "F8")
     quit_name = cfg.get("hotkey_quit", "F10")
     try:
@@ -177,7 +212,7 @@ async def _run_live_loop(
 
     log("=" * 64)
     log(
-        " Auto Fishing - Arsy Asia SAMP (%s)"
+        " Auto Fishing (%s)"
         % ("mini-game saja" if mode == "minigame" else "memancing lengkap")
     )
     log(" Target: %s | pool tombol: %s" % (", ".join(targets), ", ".join(bot.key_pool)))
@@ -192,6 +227,8 @@ async def _run_live_loop(
     pump = StatusPump(on_event)
     prev_toggle = prev_quit = False
     focus_warned = False
+    focus_try_at = -1e9
+    focus_state = {"ok": None}
     cancelled = False
     paused = False
     tick_errors = 0
@@ -239,6 +276,12 @@ async def _run_live_loop(
         if not paused:
             rect = winput.foreground_game_rect(targets)
             if rect is None:
+                now_focus = time.monotonic()
+                if now_focus - focus_try_at >= 0.5:
+                    focus_try_at = now_focus
+                    if _try_activate_game(targets, log, focus_state):
+                        rect = winput.foreground_game_rect(targets)
+            if rect is None:
                 bot.handle_focus_loss(time.monotonic())
                 if not focus_warned:
                     log(
@@ -252,6 +295,7 @@ async def _run_live_loop(
                 await asyncio.sleep(0.1)
                 continue
             focus_warned = False
+            focus_state["ok"] = None
             bot.handle_focus_regained(time.monotonic())
             try:
                 work_started = time.monotonic()
@@ -335,7 +379,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
     sink = _make_debug_sink(cfg, log)
     if sink is not None:
         bot.debug_sink = sink
-    winput.set_input_mode(cfg.get("input_mode", "scan"))
+    winput.set_input_mode(cfg.get("input_mode", "vk"))
     pacer = _pacer_for(cfg)
     targets = _game_targets(cfg)
     bot.focus_probe = lambda: winput.foreground_game_rect(targets) is not None
@@ -360,6 +404,8 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
     t0 = time.monotonic()
     bot._begin_cycle(time.monotonic())
     focus_warned = False
+    focus_try_at = -1e9
+    focus_state = {"ok": None}
     cancelled = False
     ok = False
     reason = ""
@@ -377,6 +423,12 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             break
         rect = winput.foreground_game_rect(targets)
         if rect is None:
+            now_focus = time.monotonic()
+            if now_focus - focus_try_at >= 0.5:
+                focus_try_at = now_focus
+                if _try_activate_game(targets, log, focus_state):
+                    rect = winput.foreground_game_rect(targets)
+        if rect is None:
             bot.handle_focus_loss(time.monotonic())
             if not focus_warned:
                 log(
@@ -390,6 +442,7 @@ async def _run_inventory_loop(cfg, log, stop_event, on_event, src) -> RunResult:
             await asyncio.sleep(0.1)
             continue
         focus_warned = False
+        focus_state["ok"] = None
         bot.handle_focus_regained(time.monotonic())
         work = 0.0
         try:
@@ -521,8 +574,16 @@ def run_calibration(
         src = ScreenSource()
         try:
             warned = False
+            try_at = -1e9
+            focus_state = {"ok": None}
             while not stop_event.is_set():
                 rect = winput.foreground_game_rect(targets)
+                if rect is None:
+                    now_focus = time.monotonic()
+                    if now_focus - try_at >= 0.5:
+                        try_at = now_focus
+                        if _try_activate_game(targets, log, focus_state):
+                            rect = winput.foreground_game_rect(targets)
                 if rect is None:
                     if not warned:
                         log(

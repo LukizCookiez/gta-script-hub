@@ -17,11 +17,11 @@ def resource_dir() -> Path:
 
 def data_dir() -> Path:
     """Keep mutable user data outside the bundled executable."""
-    override = os.environ.get("GTA_SCRIPT_HUB_DATA_DIR")
+    override = os.environ.get("GTA_SCRIPT_HUB_DATA_DIR", "").strip()
     if override:
         root = Path(override).expanduser()
     elif os.name == "nt":
-        root = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
+        root = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
     else:
         root = Path.home() / ".config" / APP_NAME
     root.mkdir(parents=True, exist_ok=True)
@@ -41,5 +41,7 @@ def ensure_user_file(name: str) -> Path:
     if not target.exists():
         source = bundled_path("data", name)
         if source.exists():
-            target.write_bytes(source.read_bytes())
+            tmp = target.with_name(target.name + ".tmp")
+            tmp.write_bytes(source.read_bytes())
+            os.replace(tmp, target)
     return target

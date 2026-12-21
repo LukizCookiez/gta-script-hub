@@ -84,11 +84,10 @@ FRAME = np.zeros((REF_H, REF_W, 3), dtype=np.uint8)
 
 @pytest.mark.parametrize("key", ["Y", "N", "ALT"])
 def test_repeated_same_key_does_not_spam_presses(monkeypatch, key):
-    """A key that never changes must not be re-pressed unboundedly.
+    """Same key retries at retry_same cadence (prototype), without backoff/cap.
 
-    The log showed up to 15 "Tekan ulang" retries for the same key. Whether
-    the fix caps retries or backs off, presses over 8 s and 20 s must stay
-    bounded and never happen faster than the configured retry interval.
+    The macro must keep retrying a prompt that stays visible because the game
+    may ignore a press; the interval guard prevents faster-than-configured spam.
     """
     bot, rec = make_bot(monkeypatch, retry_same_key_ms=550)
     bot.set_phase(bot.BITE, 0.0)
@@ -99,23 +98,17 @@ def test_repeated_same_key_does_not_spam_presses(monkeypatch, key):
 
     run_ticks(bot, FRAME, [round(i * 0.02, 3) for i in range(400)])  # 0 .. 7.98 s
     presses_8s = list(bot.press_log)
-    assert 1 <= len(presses_8s) <= 7, (
-        "same-key retry spam: %d presses in 8 s: %r" % (len(presses_8s), presses_8s)
-    )
+    assert 12 <= len(presses_8s) <= 16, presses_8s
     gaps = [b[0] - a[0] for a, b in zip(presses_8s, presses_8s[1:])]
     assert all(gap >= 0.50 for gap in gaps), gaps
-    # Either retries stop (cap) or the interval grows (backoff).
-    assert max(gaps, default=1.0) > 0.65 or (7.98 - presses_8s[-1][0]) > 0.55
+    assert all(gap <= 0.70 for gap in gaps), gaps
 
-    # Keep the same key for 12 more seconds: still bounded.
+    # Retry cadence stays steady for as long as the prompt is unchanged.
     run_ticks(
         bot, FRAME, [round(8.0 + i * 0.02, 3) for i in range(600)]
     )  # 8 .. 19.98 s
     presses_20s = list(bot.press_log)
-    assert len(presses_20s) <= 10, (
-        "same-key retry spam still growing: %d presses in 20 s: %r"
-        % (len(presses_20s), presses_20s)
-    )
+    assert 31 <= len(presses_20s) <= 37, len(presses_20s)
 
     # Once the prompt changes, the new key is pressed immediately.
     monkeypatch.setattr(bot, "_match_key", lambda gray: ("N" if key != "N" else "Y", 0.98))
@@ -163,14 +156,14 @@ def test_real_templates_press_each_new_key_prompt(width, height):
 
 
 def test_same_key_retries_after_key_loss_and_recovers_on_change(monkeypatch):
-    """A genuinely lost key press (key_lost glitch) still retries, but capped."""
+    """A genuinely lost key press retries at retry_same until the prompt changes."""
     bot, rec = make_bot(monkeypatch, retry_same_key_ms=550)
     bot.set_phase(bot.BITE, 0.0)
     bot.last_bite = 0.0
     monkeypatch.setattr(bot, "_match_bar", lambda gray: "bite")
     monkeypatch.setattr(bot, "_match_key", lambda gray: ("Y", 0.98))
     run_ticks(bot, FRAME, [round(i * 0.02, 3) for i in range(200)])  # 0 .. 3.98 s
-    assert 2 <= len(rec.keys) <= 5, rec.keys
+    assert 6 <= len(rec.keys) <= 8, rec.keys
     assert all(name == "Y" for name, _hold in rec.keys)
 
     monkeypatch.setattr(bot, "_match_key", lambda gray: ("ALT", 0.97))
@@ -204,14 +197,16 @@ def test_key_stuck_debug_crop_triggered_only_after_three_unchanged_retries(
         return str(tmp_path / (name + ".png"))
 
     bot.prompt_crop_hook = hook
-    # 0 .. 1.98 s: initial press + two unchanged retries (0.62, 1.58).
-    run_ticks(bot, FRAME, [round(i * 0.02, 3) for i in range(100)])
-    assert len(bot.press_log) == 3, bot.press_log
-    assert bot.key_unchanged_count == 2
+    # 0 .. 1.22 s: initial press + one unchanged retry (0.62); second retry
+    # around 1.24 has not happened yet.
+    run_ticks(bot, FRAME, [round(i * 0.02, 3) for i in range(62)])
+    assert len(bot.press_log) == 2, bot.press_log
+    assert bot.key_unchanged_count == 1
     assert hook_calls == [], "debug crop tersimpan sebelum 3x tekan ulang"
 
-    # Third unchanged retry around 2.90 s triggers exactly one debug crop.
-    run_ticks(bot, FRAME, [round(2.0 + i * 0.02, 3) for i in range(50)])
+    # Retry 2 at 1.24 and retry 3 at 1.86; third unchanged retry triggers crop.
+    run_ticks(bot, FRAME, [round(1.24 + i * 0.02, 3) for i in range(32)])
+    assert len(bot.press_log) == 4, bot.press_log
     assert len(hook_calls) == 1, hook_calls
     call = hook_calls[0]
     assert call["frame"] is FRAME
@@ -221,8 +216,8 @@ def test_key_stuck_debug_crop_triggered_only_after_three_unchanged_retries(
     assert call["name"].startswith("key_stuck_")
     assert bot.key_debug_saved is True
 
-    # Further stuck ticks (including the delayed single retry) do not duplicate.
-    run_ticks(bot, FRAME, [round(3.0 + i * 0.02, 3) for i in range(150)])
+    # Further stuck ticks do not duplicate the debug crop.
+    run_ticks(bot, FRAME, [round(2.0 + i * 0.02, 3) for i in range(150)])
     assert len(hook_calls) == 1, hook_calls
 
 
@@ -335,7 +330,6 @@ def test_inventory_never_starts_or_clicks_while_minigame_is_active(monkeypatch):
     monkeypatch.setattr(bot, "_match_title", lambda gray: state["title"])
     monkeypatch.setattr(bot, "_locate_bait", lambda gray: (500.0, 390.0, 0.9))
     monkeypatch.setattr(bot, "_locate_use", lambda gray: (1120.0, 534.0, 0.9))
-    monkeypatch.setattr(bot, "_bait_selected", lambda frame, point: True)
     bot.set_phase(bot.IDLE, 0.0)
     bot.phase_time = 0.0
 
@@ -535,13 +529,20 @@ def test_engine_focus_guard_blocks_input_and_pauses_minigame_timers(monkeypatch)
     )
     monkeypatch.setattr(engine.asyncio, "sleep", advance)
     monkeypatch.setattr(engine.winput, "enable_dpi_awareness", lambda: "test")
-    monkeypatch.setattr(engine.winput, "set_input_mode", lambda mode: "scan")
+    monkeypatch.setattr(engine.winput, "set_input_mode", lambda mode: "vk")
     monkeypatch.setattr(engine.winput, "key_down", lambda key: False)
     monkeypatch.setattr(engine.winput, "foreground_game_rect", foreground_rect)
     monkeypatch.setattr(engine.winput, "foreground_process_name", foreground_name)
     monkeypatch.setattr(engine.winput, "send_key", send_key)
     monkeypatch.setattr(engine.winput, "send_click", send_click)
     monkeypatch.setattr(engine.winput, "beep", lambda *args: None)
+    focus_attempts = []
+
+    def activate(targets):
+        focus_attempts.append(targets)
+        return False
+
+    monkeypatch.setattr(engine.winput, "activate_game_window", activate)
 
     cfg = dict(DEFAULT_CONFIG)
     cfg["retry_same_key_ms"] = 5000
@@ -566,6 +567,10 @@ def test_engine_focus_guard_blocks_input_and_pauses_minigame_timers(monkeypatch)
         "Menunggu jendela game aktif (sekarang: gta-script-hub.exe)" in line
         for line in logs
     )
+    assert focus_attempts, "engine tidak mencoba fokus otomatis saat hub foreground"
+    assert any("Fokus otomatis gagal" in line for line in logs)
+    # Kegagalan fokus berulang tiap 0.5 dtk tidak boleh membanjiri log.
+    assert sum("Fokus otomatis gagal" in line for line in logs) <= 2
 
     # 2) During focus loss the mini-game must not advance or finish.
     during_loss = [entry for entry in phase_trace if 3.0 <= entry[0] < 8.0]
@@ -641,23 +646,9 @@ def inventory_frame(width, height):
     )
 
 
-def frame_with_selection(frame, width, height, selected=True):
-    if not selected:
-        return frame.copy()
-    out = frame.copy()
-    cx = int(round(FALLBACK_BAIT[0] * width))
-    cy = int(round(FALLBACK_BAIT[1] * height))
-    hw = max(6, int(round(0.045 * width)))
-    hh = max(8, int(round(0.075 * height)))
-    out[max(0, cy - hh) : cy + hh, max(0, cx - hw) : cx + hw] = SELECTED_RGB
-    return out
-
-
 def make_inventory_bot(monkeypatch, width, height, **overrides):
     cfg_overrides = dict(
         bait_click_delay_ms=280,
-        worm_verify_timeout_ms=700,
-        worm_select_retries=2,
         use_retry_ms=900,
         cast_enabled=True,
     )
@@ -680,7 +671,6 @@ def start_inventory(bot):
     bot.inv_bait_point = None
     bot.inv_use_point = None
     bot.inv_use_clicked = False
-    bot.inv_select_retries = 0
 
 
 def is_bait_click(click, width, height):
@@ -698,11 +688,10 @@ def is_use_click(click, width, height):
 
 
 @pytest.mark.parametrize("width,height", INVENTORY_RESOLUTIONS)
-def test_inventory_flow_verifies_selection_before_use_and_anchors_are_consistent(
+def test_inventory_flow_clicks_bait_then_use_after_delay_and_anchors_are_consistent(
     monkeypatch, width, height
 ):
     frame_inv = inventory_frame(width, height)
-    frame_selected = frame_with_selection(frame_inv, width, height, True)
     blank = np.zeros((height, width, 3), dtype=np.uint8)
     bot, rec = make_inventory_bot(monkeypatch, width, height)
     start_inventory(bot)
@@ -711,26 +700,15 @@ def test_inventory_flow_verifies_selection_before_use_and_anchors_are_consistent
     assert len(rec.clicks) == 1, rec.clicks
     assert rec.keys == []
     bait_click = rec.clicks[0]
-    assert bot.inv_step == "SELECT"
-    assert bot.inv_use_clicked is False
-
-    # Selection not visible yet: no Gunakan click, no re-click before timeout.
-    tick(bot, 0.55, frame_inv)
-    assert len(rec.clicks) == 1
-    assert bot.inv_step == "SELECT"
-    assert bot.inv_use_clicked is False
-
-    # Selection confirmed in the synthetic frame -> move to USE.
-    tick(bot, 0.60, frame_selected)
     assert bot.inv_step == "USE"
-    assert len(rec.clicks) == 1
+    assert bot.inv_use_clicked is False
 
     # Before bait_click_delay_ms, Gunakan must not be clicked yet.
-    tick(bot, 0.70, frame_selected)
+    tick(bot, 0.70, frame_inv)
     assert len(rec.clicks) == 1
     assert bot.inv_use_clicked is False
 
-    tick(bot, 0.90, frame_selected)
+    tick(bot, 0.90, frame_inv)
     assert len(rec.clicks) == 2, rec.clicks
     use_click = rec.clicks[1]
     assert bot.inv_use_clicked is True
@@ -742,8 +720,6 @@ def test_inventory_flow_verifies_selection_before_use_and_anchors_are_consistent
     assert use_click[0] / width == pytest.approx(0.584, abs=0.015)
     assert use_click[1] / height == pytest.approx(0.496, abs=0.015)
     assert is_use_click(use_click, width, height)
-    # The Gunakan click happened strictly after the selection frame was shown.
-    assert rec.clicks.index(use_click) == 1
 
     # Inventory closes after Gunakan -> PENDING waiting for MEMANCING bar.
     tick(bot, 1.10, blank)
@@ -756,79 +732,49 @@ def test_inventory_flow_verifies_selection_before_use_and_anchors_are_consistent
 
 
 @pytest.mark.parametrize("width,height", INVENTORY_RESOLUTIONS)
-def test_inventory_selection_loss_reselects_bait_without_clicking_use(
+def test_inventory_use_retry_reclicks_same_use_point_without_bait(
     monkeypatch, width, height
 ):
     frame_inv = inventory_frame(width, height)
-    frame_selected = frame_with_selection(frame_inv, width, height, True)
-    frame_lost = frame_with_selection(frame_inv, width, height, False)
     bot, rec = make_inventory_bot(monkeypatch, width, height)
     start_inventory(bot)
 
     tick(bot, 0.50, frame_inv)
-    assert len(rec.clicks) == 1 and bot.inv_step == "SELECT"
-    tick(bot, 0.60, frame_selected)
-    assert bot.inv_step == "USE" and len(rec.clicks) == 1
-
-    # Selection disappears while in USE: bot must re-click Cacing, never Gunakan.
-    tick(bot, 0.65, frame_lost)
-    assert len(rec.clicks) == 2, rec.clicks
-    assert is_bait_click(rec.clicks[-1], width, height)
-    assert bot.inv_step == "SELECT"
-    assert bot.inv_use_clicked is False
-    assert bot.inv_select_retries == 1
-
-    # Still unselected before verification timeout: no use click, no extra click.
-    tick(bot, 0.90, frame_lost)
-    assert len(rec.clicks) == 2
-    assert bot.inv_step == "SELECT"
-
-    # Selection restored -> USE, then Gunakan only after bait_click_delay.
-    tick(bot, 0.95, frame_selected)
-    assert bot.inv_step == "USE"
-    tick(bot, 1.10, frame_selected)
-    assert len(rec.clicks) == 2
-    assert bot.inv_use_clicked is False
-    tick(bot, 1.25, frame_selected)
-    assert len(rec.clicks) == 3, rec.clicks
+    assert len(rec.clicks) == 1 and bot.inv_step == "USE"
+    tick(bot, 0.79, frame_inv)
+    assert len(rec.clicks) == 2 and bot.inv_step == "WAIT_CLOSE"
     use_click = rec.clicks[-1]
     assert is_use_click(use_click, width, height)
-    assert bot.inv_use_clicked is True
-    assert bot.inv_step == "WAIT_CLOSE"
-    # Every click while selection was lost was a Cacing click.
-    assert is_bait_click(rec.clicks[1], width, height)
+
+    # Panel stays open: retry Gunakan at the same point twice, then fail.
+    tick(bot, 1.70, frame_inv)
+    assert bot.inv_use_retries == 1
+    assert rec.clicks[-1] == use_click
+    tick(bot, 2.61, frame_inv)
+    assert bot.inv_use_retries == 2
+    assert rec.clicks[-1] == use_click
+    tick(bot, 3.52, frame_inv)
+    assert bot.phase == bot.IDLE
+    assert bot.cycle_failures == 1
+    assert "tombol Gunakan tidak bereaksi" in bot.last_failure
+    assert len(rec.clicks) == 4
+    assert all(is_use_click(c, width, height) for c in rec.clicks[1:])
 
 
 @pytest.mark.parametrize("width,height", INVENTORY_RESOLUTIONS)
-def test_inventory_never_clicks_use_when_selection_is_never_confirmed(
-    monkeypatch, width, height
-):
-    frame_inv = inventory_frame(width, height)
-    bot, rec = make_inventory_bot(
-        monkeypatch,
-        width,
-        height,
-        worm_verify_timeout_ms=300,
-        worm_select_retries=2,
-    )
+def test_inventory_never_waits_for_cell_selection_fill(monkeypatch, width, height):
+    frame_inv = inventory_frame(width, height)  # no cyan selection fill
+    bot, rec = make_inventory_bot(monkeypatch, width, height)
     start_inventory(bot)
 
     tick(bot, 0.50, frame_inv)
-    assert len(rec.clicks) == 1 and bot.inv_step == "SELECT"
-    tick(bot, 0.85, frame_inv)  # timeout -> re-click 1
-    assert bot.inv_select_retries == 1
+    assert len(rec.clicks) == 1 and bot.inv_step == "USE"
+    tick(bot, 0.90, frame_inv)
     assert len(rec.clicks) == 2
-    tick(bot, 1.20, frame_inv)  # timeout -> re-click 2
-    assert bot.inv_select_retries == 2
-    assert len(rec.clicks) == 3
-    tick(bot, 1.55, frame_inv)  # retries exhausted -> safe cycle failure
-    assert bot.phase == bot.IDLE
-    assert bot.cycle_failures == 1
-    assert "Cacing tidak terpilih" in bot.last_failure
-    assert len(rec.clicks) == 3
-    assert all(is_bait_click(c, width, height) for c in rec.clicks)
-    assert not any(is_use_click(c, width, height) for c in rec.clicks)
-    assert bot.inv_use_clicked is False
+    assert is_use_click(rec.clicks[-1], width, height)
+    assert bot.inv_use_clicked is True
+    assert bot.inv_step == "WAIT_CLOSE"
+    assert not hasattr(bot, "_bait_selected")
 
 
 @pytest.mark.parametrize("width,height", INVENTORY_RESOLUTIONS)

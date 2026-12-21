@@ -11,11 +11,48 @@ from launcher.paths import resource_dir
 from launcher.script_registry import ScriptRegistry
 
 
-def test_migrated_config_roundtrips_all_legacy_settings():
+def test_migrated_config_roundtrips_all_active_settings():
     from autofish.hub import fishing_config
 
-    legacy = json.loads((resource_dir() / "data/autofish-config.json").read_text())
-    assert fishing_config(deepcopy(DEFAULT_CONFIG)) == legacy
+    seed = json.loads((resource_dir() / "data/autofish-config.json").read_text())
+    migrated = deepcopy(DEFAULT_CONFIG)
+    result = fishing_config(migrated)
+    assert seed["input_mode"] == "vk"
+    assert result["input_mode"] == "vk"
+    assert result == seed
+    assert not set(result) & {
+        "worm_select_retries",
+        "worm_verify_timeout_ms",
+        "key_retry_max",
+        "key_retry_backoff_ms",
+        "key_retry_max_interval_ms",
+        "key_stuck_reset_ms",
+    }
+
+
+def test_legacy_profile_fishing_keys_are_ignored_and_stripped():
+    from autofish.settings import validate_settings
+
+    raw = {
+        **deepcopy(DEFAULT_CONFIG["autofish"]),
+        "worm_select_retries": 4,
+        "worm_verify_timeout_ms": 999,
+        "key_retry_max": 9,
+        "key_retry_backoff_ms": 900,
+        "key_retry_max_interval_ms": 4000,
+        "key_stuck_reset_ms": 5000,
+        "input_mode": "scan",
+    }
+    result = validate_settings(raw)
+    assert result["input_mode"] == "vk"
+    assert not set(result) & {
+        "worm_select_retries",
+        "worm_verify_timeout_ms",
+        "key_retry_max",
+        "key_retry_backoff_ms",
+        "key_retry_max_interval_ms",
+        "key_stuck_reset_ms",
+    }
 
 
 def test_old_profile_adds_fishing_settings_without_losing_existing_preset(tmp_path):

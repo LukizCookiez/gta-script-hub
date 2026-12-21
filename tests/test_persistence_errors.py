@@ -19,12 +19,12 @@ def test_bad_profile_file_is_preserved(tmp_path):
 
 def test_profile_validation_and_unknown_switch(tmp_path):
     store = ProfileStore(tmp_path)
-    for username, server in ((None, "Arsy"), ("x", "Arsy"), ("Operator", "")):
+    for username, server in ((None, "Local"), ("x", "Local"), ("Operator", "")):
         with pytest.raises(ValueError):
             store.add(username, server)
-    store.add("Operator", "Arsy")
+    store.add("Operator", "Local")
     with pytest.raises(ValueError, match="sudah digunakan"):
-        store.add("OPERATOR", "Arsy")
+        store.add("OPERATOR", "Local")
     with pytest.raises(ValueError, match="tidak ditemukan"):
         store.switch("unknown")
     with pytest.raises(ValueError):

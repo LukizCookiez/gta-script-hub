@@ -8,20 +8,23 @@ di Windows/VMware.
 
 1. **Klik "Cacing" terlalu cepat.** Dulu bot mengklik sel umpan pada tick
    pertama saat panel inventaris terdeteksi. Panel SA-MP masih dalam proses
-   render (grid, border seleksi, dan panel aksi kanan belum selesai digambar),
-   sehingga klik jatuh sebelum item benar-benar bisa dipilih. Sekarang ada fase
-   `WAIT_INV_READY` (settle + beberapa frame stabil), lalu `SELECT_WORM` dan
-   `VERIFY_WORM` memastikan border seleksi/panel aksi muncul sebelum lanjut.
+   render (grid dan tombol aksi belum selesai digambar), sehingga klik jatuh
+   sebelum item benar-benar bisa dipilih. Sekarang ada fase `WAIT_INV_READY`
+   (settle + beberapa frame stabil), lalu bot mengklik **Cacing**, menunggu
+   `bait_click_delay_ms`, mengklik **Gunakan**, dan menunggu panel tertutup atau
+   bar `MEMANCING` muncul. Verifikasi seleksi cyan berlapis dihapus agar alur
+   kembali sederhana seperti macro prototype dan tidak macet karena retry.
 2. **ALT/N/Y tidak terbaca setelah memancing.** Penyebab gabungan:
-   - keystroke dikirim sebagai virtual key singkat (~55 ms) tanpa
-     `KEYEVENTF_SCANCODE`, sehingga banyak game DirectInput/GTA SA mengabaikan
-     atau melewatkannya;
+   - keystroke dikirim sebagai scan code saja (`input_mode="scan"`) yang
+     diabaikan game;
    - tidak ada jeda antar tombol, sehingga ALT masih "tertahan" saat N/Y dikirim;
    - urutan dikirim tanpa memastikan prompt pasca-mancing benar-benar muncul,
      dan tanpa retry bila prompt belum berubah/tertutup.
 
-   Sekarang input memakai scan code, hold dan gap dapat diatur, dan tiap tombol
-   diverifikasi lewat perubahan prompt sebelum lanjut, dengan retry terbatas.
+   Sekarang input default memakai VK + scancode (`input_mode="vk"`) dengan hold
+   default 55 ms; prompt yang belum berganti diulang pada interval
+   `retry_same_key_ms` sampai game merespons. Jendela hub diminimalkan dan
+   jendela game diaktifkan kembali agar input tidak tertahan di foreground.
 
 ## Ringkasan perubahan
 
@@ -61,31 +64,36 @@ di Windows/VMware.
   3. pencocokan template label/tombol (multi-skala),
   4. koordinat cadangan relatif (`bait_cell` / `use_button`).
 - **Input keyboard**:
-  - mode default `input_mode="scan"`: `SendInput` dengan `KEYEVENTF_SCANCODE`
-    (ALT scan `0x38`, extended flag otomatis untuk tombol navigasi);
-  - `input_mode="vk"` mempertahankan perilaku lama (virtual key + scan) sebagai
-    fallback;
-  - hold per tombol (`post_fish_hold_ms`, default 90 ms) dan jeda antar tombol
-    (`post_fish_gap_ms`, default 260 ms) dapat diatur dari Config Editor.
-- **State machine eksplisit**:
-  `IDLE -> OPEN_INV -> WAIT_INV_READY -> SELECT_WORM -> VERIFY_WORM ->
-  CLICK_USE -> VERIFY_USE -> WAIT_BITE -> BITE -> POST_FISH_ALT ->
-  POST_FISH_N -> POST_FISH_Y -> VERIFY_RESET -> RECAST`.
-  Nama lama (`OPENING`, `INVENTORY`, `LOCATE_ITEM`, `CONFIRM_ACTION`,
-  `PENDING`, `CASTING`, `COOLDOWN`) tetap tersedia sebagai alias.
-- **Verifikasi seleksi umpan**: `VERIFY_WORM` mendeteksi sel dengan border
-  terang (cincin border vs isi sel) dan panel aksi kanan. Bila visual tidak
-  tersedia (mis. panel hanya terdeteksi lewat judul), bot menunggu
-  `worm_verify_timeout_ms` lalu lanjut; bila highlight terlihat di sel lain,
-  bot mengklik ulang umpan sampai `worm_select_retries`.
-- **Verifikasi Gunakan**: panel harus tertutup atau bar MEMANCING muncul. Bila
-  belum, bot memilih ulang umpan lalu mengklik Gunakan lagi sampai
-  `use_retry_ms`/`worm_select_retries` habis, baru siklus dinyatakan gagal.
-- **Prompt pasca-mancing**: urutan ALT -> N -> Y hanya dikirim bila prompt
-  terdeteksi (template tombol atau tinta teks pada band prompt). Setelah tiap
-  tombol, prompt harus berubah/tertutup; bila belum, tombol diulang sampai
-  `post_fish_attempts`, lalu lanjut. Bila tidak ada prompt sama sekali, urutan
-  dilewati dan bot langsung ke `VERIFY_RESET`.
+  - mode default `input_mode="vk"`: `SendInput` mengirim virtual key **dan**
+    scancode tanpa `KEYEVENTF_SCANCODE` (perilaku macro yang terbukti diterima
+    game); alt/navigasi memakai extended flag;
+  - nilai profil lama `input_mode="scan"` (scancode-only, diabaikan game)
+    otomatis dimigrasikan ke `vk` saat config dinormalisasi/di-validasi;
+  - hold per tombol (`post_fish_hold_ms`/`key_hold_ms`, default 55 ms untuk
+    mini-game) dan jeda antar tombol dapat diatur dari Config Editor.
+- **Fokus otomatis & hub**: saat game tidak foreground (mis. jendela
+  `gta-script-hub` masih di depan setelah klik Start), engine mencoba
+  memfokuskan jendela game dari allowlist `target_processes` tiap 0.5 dtk.
+  Hanya jendela hub/proses sendiri yang diminimalkan (proses `gta-script-hub`,
+  pid worker sendiri, atau jendela Python berjudul `gta-script-hub` pada mode
+  source); jendela proses asing tidak pernah disentuh. Bila game tidak
+  ditemukan, tidak ada jendela yang diubah dan log menampilkan peringatan
+  tunggu/fokus gagal. Guard fokus tetap memblokir pengiriman input saat game
+  bukan foreground, dan input yang gagal dikirim tidak dihitung di log.
+- **State machine**:
+  `IDLE -> OPENING -> INVENTORY -> PENDING -> BITE -> COOLDOWN`, dengan alias
+  nama fase `OPEN_INV`, `WAIT_INV_READY`, `SELECT_WORM`, `CLICK_USE`,
+  `WAIT_BITE`, `POST_FISH_ALT`, `POST_FISH_N`, `POST_FISH_Y`, `VERIFY_RESET`,
+  dan `RECAST`.
+- **Alur inventaris**: klik **Cacing** -> tunggu `bait_click_delay_ms` -> klik
+  **Gunakan** -> tunggu panel tertutup atau bar `MEMANCING`. Bila belum
+  berhasil, klik Gunakan diulang sampai `use_retry_ms` habis (maksimal 2 kali
+  percobaan ulang), lalu siklus dinyatakan gagal dengan aman.
+- **Prompt pasca-mancing**: tombol ALT/N/Y hanya dikirim bila prompt terdeteksi
+  (template tombol atau tinta teks pada band prompt). Selama prompt yang sama
+  masih terlihat, tombol yang sama diulang pada interval `retry_same_key_ms`
+  sampai prompt berganti atau tertutup. Bila tidak ada prompt sama sekali,
+  urutan dilewati dan bot langsung ke `VERIFY_RESET`.
 - **Retry, timeout, fail-safe**:
   - buka inventaris diulang sampai `open_attempts`, chat box dibersihkan dengan
     `ESC` bila masih terbuka;
@@ -118,12 +126,13 @@ di Windows/VMware.
 | `key_hold_ms` | 80 | Lama tahan tombol chat/mini-game |
 | `key_gap_ms` | 120 | Jeda umum antar tombol |
 | `mouse_move_settle_ms` | 60 | Jeda setelah gerak kursor sebelum klik |
-| `inv_settle_ms` | 420 | Settle setelah panel inventaris terdeteksi |
-| `inv_ready_frames` | 2 | Frame stabil tambahan sebelum klik umpan |
-| `worm_verify_timeout_ms` | 700 | Batas tunggu border seleksi |
-| `worm_select_retries` | 2 | Retry klik umpan / pilih ulang |
+| `inv_settle_ms` | 120 | Settle setelah panel inventaris terdeteksi |
+| `inv_ready_frames` | 1 | Frame stabil tambahan sebelum klik umpan |
+| `bait_click_delay_ms` | 280 | Jeda setelah klik Cacing sebelum klik Gunakan |
 | `worm_click_hold_ms` | 70 | Lama tahan klik kiri saat pilih umpan |
-| `use_verify_timeout_ms` | 1200 | Batas tunggu panel tertutup setelah Gunakan |
+| `use_retry_ms` | 1500 | Batas tunggu panel tertutup setelah Gunakan |
+| `use_verify_timeout_ms` | 1200 | Timeout verifikasi Gunakan |
+| `retry_same_key_ms` | 550 | Interval ulang tombol saat prompt belum berganti |
 | `phase_stuck_timeout_ms` | 6000 | Batas fase macet sebelum gagal aman |
 | `window_grace_ms` | 500 | Toleransi kehilangan fokus jendela |
 | `post_fish_enabled` | `true` | Aktifkan urutan ALT/N/Y |
@@ -134,10 +143,10 @@ di Windows/VMware.
 | `post_fish_attempts` | 2 | Retry per tombol bila prompt belum berubah |
 | `post_fish_timeout_ms` | 2500 | Batas tunggu prompt muncul |
 | `reset_stable_ms` | 350 | Layar harus bersih sebelum recast |
-| `input_mode` | `scan` | `scan` (DirectInput-safe) atau `vk` (lama) |
+| `input_mode` | `vk` | `vk` (VK + scancode); nilai lama `scan` dimigrasikan ke `vk` |
 
 Jika game berjalan di VMware/RDP yang lambat, naikkan `inv_settle_ms`,
-`worm_verify_timeout_ms`, dan `post_fish_verify_ms`; `adaptive_pacing` sudah
+`bait_click_delay_ms`, dan `post_fish_verify_ms`; `adaptive_pacing` sudah
 memperpanjang timeout secara otomatis lewat `latency_scale`.
 
 ## Kalibrasi

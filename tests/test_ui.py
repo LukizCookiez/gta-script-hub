@@ -45,6 +45,7 @@ def ui(controller):
 def add_profile(page, username):
     page.locator("#switch-account").click()
     page.locator("#username").fill(username)
+    page.locator("#account-server").fill("Local test")
     page.get_by_role("button", name="Buat & masuk").click()
     expect(page.locator("#modal")).not_to_be_visible()
     expect(page.locator("#profile-name")).to_have_text(username)

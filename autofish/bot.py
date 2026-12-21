@@ -1,7 +1,7 @@
 """State machine bot memancing (template matching, tanpa OCR).
 
-Inti alur berasal dari macro-sanandreas: prompt mini-game dicek paling awal,
-lalu bar MEMANCING/IKAN MENGGIGIT, lalu buka inventaris lewat chat.
+Alur utama: prompt mini-game dicek paling awal, lalu bar MEMANCING/IKAN
+MENGGIGIT, lalu buka inventaris lewat chat dan pakai umpan.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ REF_W, REF_H = 1918, 1078
 ROIS = {
     "bar": (0.300, 0.790, 0.545, 0.880),      # judul bar MEMANCING / IKAN MENGGIGIT!
     "key": (0.360, 0.900, 0.540, 0.970),      # blok "[ KEY ]" di baris prompt
-    "title": (0.100, 0.200, 0.450, 0.350),    # judul panel "Robertson Wilson"
+    "title": (0.100, 0.200, 0.450, 0.350),    # judul panel inventaris
     "bait": (0.180, 0.290, 0.510, 0.790),     # label umpan di dalam grid
     "use": (0.450, 0.380, 0.700, 0.660),      # tombol menu merah "Gunakan"
 }
@@ -88,18 +88,24 @@ class LiveActuator:
         except Exception:
             return False
 
-    def press_key(self, name, hold=0.055):
+    def press_key(self, name, hold=0.055) -> bool:
         if not self._focus_ok():
-            return
-        winput.send_key(name, hold)
+            return False
+        sent = winput.send_key(name, hold)
+        if sent is False:
+            return False
         self.bot.actions.append((round(self.bot.clock(), 2), "key", name))
+        return True
 
-    def click(self, x, y, hold=0.045):
+    def click(self, x, y, hold=0.045) -> bool:
         if not self._focus_ok():
-            return
+            return False
         ox, oy = self.bot.client_origin
-        winput.send_click(ox + x, oy + y, hold, self.bot.mouse_settle)
+        sent = winput.send_click(ox + x, oy + y, hold, self.bot.mouse_settle)
+        if sent is False:
+            return False
         self.bot.actions.append((round(self.bot.clock(), 2), "click", int(x), int(y)))
+        return True
 
 
 class Bot:
@@ -197,13 +203,7 @@ class Bot:
         self.bait_delay = c.get("bait_click_delay_ms", 280) / 1000.0
         self.use_retry = c.get("use_retry_ms", 1500) / 1000.0
         self.inv_ready_timeout = c.get("inv_ready_timeout_ms", 8000) / 1000.0
-        self.worm_verify = c.get("worm_verify_timeout_ms", 700) / 1000.0
-        self.worm_retries = max(0, int(c.get("worm_select_retries", 2)))
         self.retry_same = c.get("retry_same_key_ms", 550) / 1000.0
-        self.retry_max = max(0, min(10, int(c.get("key_retry_max", 3))))
-        self.retry_backoff = c.get("key_retry_backoff_ms", 350) / 1000.0
-        self.retry_max_interval = c.get("key_retry_max_interval_ms", 2000) / 1000.0
-        self.key_stuck_reset = c.get("key_stuck_reset_ms", 1500) / 1000.0
         self.bite_gap = c.get("bite_end_gap_ms", 450) / 1000.0
         self.pending_timeout = c.get("pending_timeout_ms", 3000) / 1000.0
         self.cast_loss = c.get("cast_loss_timeout_ms", 800) / 1000.0
@@ -222,7 +222,6 @@ class Bot:
         self.inv_step_time = 0.0
         self.inv_title_seen = -10.0
         self.inv_bait_point = None
-        self.inv_select_retries = 0
         self.inv_ready_logged = False
         self.inv_use_point = None
         self.inv_use_retries = 0
@@ -230,9 +229,6 @@ class Bot:
         self.cur_key = None
         self.last_press = -10.0
         self.last_press_start = -10.0
-        self.key_retry_count = 0
-        self.key_stuck_until = 0.0
-        self.key_retry_exhausted = False
         self.key_unchanged_count = 0
         self.key_debug_saved = False
         self.last_bar = -10.0
@@ -370,14 +366,8 @@ class Bot:
             value = getattr(self, name, None)
             if isinstance(value, (int, float)) and value >= 0:
                 setattr(self, name, value + paused)
-        # 0 pada key_stuck_until berarti tidak ada jeda macet aktif; jangan
-        # digeser karena akan terlihat seperti jeda baru setelah fokus pulih.
-        if self.key_stuck_until > 0:
-            self.key_stuck_until += paused
-        # Izinkan retry lagi setelah fokus kembali, tetapi pertahankan cur_key
-        # agar tombol yang sama tidak langsung ditekan ulang saat fokus pulih.
-        self.key_retry_count = 0
-        self.key_retry_exhausted = False
+        # Pertahankan cur_key agar tombol yang sama tidak langsung ditekan
+        # ulang saat fokus pulih.
 
     def save_diagnostics(self) -> str:
         info = {
@@ -462,9 +452,9 @@ class Bot:
                     ref_variants=None):
         """Cocokkan template di peta kontras dan frame mentah.
 
-        Template lama macro-sanandreas lebih dekat ke frame mentah, sedangkan
-        template hasil rekaman baru lebih stabil di peta kontras. Memakai skor
-        terbaik dari keduanya membuat kedua sumber template tetap terbaca.
+        Beberapa template lebih dekat ke frame mentah, sedangkan yang lain
+        lebih stabil di peta kontras. Memakai skor terbaik dari keduanya
+        membuat kedua jenis template tetap terbaca.
         Bila resolusi berbeda dari referensi, ROI juga dinormalkan dan dicocokkan
         dengan template asli supaya skor tidak turun karena template mengecil.
         """
@@ -581,12 +571,15 @@ class Bot:
         return top_b >= 0.50 and bot_b >= 0.50
 
     # ---- aksi ----------------------------------------------------------
-    def _press(self, key: str, now: float):
-        self.act.press_key(key, self.key_hold)
+    def _press(self, key: str, now: float) -> bool:
+        sent = self.act.press_key(key, self.key_hold)
+        if sent is False:
+            return False
         self.last_press_start = now
         self.last_press = now + self.key_hold
         self.key_presses += 1
         self.press_log.append((now, key))
+        return True
 
     def _fail_cycle(self, now: float, reason: str):
         self.cycle_failures += 1
@@ -597,13 +590,7 @@ class Bot:
         self.phase_time = now - self.idle_delay + self.fail_pause
 
     # ---- mini-game -----------------------------------------------------
-    def _clear_key_retry(self):
-        self.key_retry_count = 0
-        self.key_stuck_until = 0.0
-        self.key_retry_exhausted = False
-
     def _reset_key_tracking(self):
-        self._clear_key_retry()
         self.key_unchanged_count = 0
         self.key_debug_saved = False
 
@@ -715,63 +702,23 @@ class Bot:
                 and now - self.last_press_start + 0.02 < self.key_gap
             ):
                 return
+            if not self._press(key, now):
+                return
             self.cur_key = key
             self._reset_key_tracking()
-            self._press(key, now)
             self.log("Tekan [ %s ] (mini-game #%d, tekanan ke-%d)" % (
                 key, self.catches + 1, self.key_presses))
             return
-        if self.key_retry_exhausted:
-            return
-        if self.key_stuck_until > 0.0:
-            if now < self.key_stuck_until:
-                return
-            # Setelah jeda panjang: reset hitungan dan coba sekali lagi.
-            self._clear_key_retry()
-            self.log("Reset tombol macet [ %s ] -> coba tekan sekali lagi" % key)
-            self.key_retry_exhausted = True
-            self._press(key, now)
-            self._note_key_unchanged(key, now, frame, gray)
-            return
-        if self.key_retry_count >= self.retry_max:
-            self.key_stuck_until = now + self.key_stuck_reset
-            self.log(
-                "Batas tekan ulang [ %s ] tercapai (%d/%d) - jeda %.2f dtk"
-                % (key, self.key_retry_count, self.retry_max, self.key_stuck_reset)
-            )
-            return
-        interval = min(
-            self.retry_same + self.key_retry_count * self.retry_backoff,
-            self.retry_max_interval,
-        )
+        # Tombol belum berganti: kemungkinan tekanan sebelumnya belum masuk.
+        # Ulangi tepat pada interval retry_same tanpa batas/backoff, seperti
+        # perilaku macro dasar, sampai prompt berganti atau fokus pulih.
         if (
-            now - self.last_press >= interval
-            and now - self.last_press_start >= max(interval, self.key_gap)
+            now - self.last_press >= self.retry_same
+            and now - self.last_press_start >= self.key_gap
         ):
-            # tombol belum berganti -> kemungkinan tekanan sebelumnya tidak masuk
-            self._press(key, now)
-            self.key_retry_count += 1
+            if not self._press(key, now):
+                return
             self._note_key_unchanged(key, now, frame, gray)
-            if self.key_retry_count >= self.retry_max:
-                self.key_stuck_until = now + self.key_stuck_reset
-                self.log(
-                    "Batas tekan ulang [ %s ] tercapai (%d/%d) - jeda %.2f dtk"
-                    % (
-                        key,
-                        self.key_retry_count,
-                        self.retry_max,
-                        self.key_stuck_reset,
-                    )
-                )
-            else:
-                next_interval = min(
-                    self.retry_same + self.key_retry_count * self.retry_backoff,
-                    self.retry_max_interval,
-                )
-                self.log(
-                    "Backoff tekan ulang [ %s ]: jeda %.2f dtk (retry %d/%d)"
-                    % (key, next_interval, self.key_retry_count, self.retry_max)
-                )
 
     # ---- buka inventaris lewat chat ------------------------------------
     def _begin_cycle(self, now: float):
@@ -790,7 +737,6 @@ class Bot:
         self.inv_step = "BAIT"
         self.inv_step_time = now
         self.inv_bait_point = None
-        self.inv_select_retries = 0
         self.inv_ready_logged = False
         self.inv_use_clicked = False
         self.inv_use_point = None
@@ -884,36 +830,6 @@ class Bot:
         self.log("Tombol Gunakan tidak dikenali - pakai koordinat cadangan")
         return point[0], point[1], 0.0
 
-    def _bait_selected(self, frame, point) -> bool:
-        """True bila sel umpan menampilkan isian cyan tanda terpilih.
-
-        Panel SA-MP ini menggambar sel terpilih dengan latar cyan penuh
-        (sekitar RGB 76,155,140). Hover tombol Gunakan juga cyan, jadi yang
-        diperiksa hanya area sel umpan di sekitar titik klik.
-        """
-        if point is None or frame is None:
-            return False
-        if getattr(frame, "ndim", 0) != 3 or frame.shape[2] < 3:
-            return False
-        H, W = frame.shape[:2]
-        hw = max(4, int(round(0.030 * W)))
-        hh = max(4, int(round(0.052 * H)))
-        cx, cy = int(round(point[0])), int(round(point[1]))
-        x0, x1 = max(0, cx - hw), min(W, cx + hw)
-        y0, y1 = max(0, cy - hh), min(H, cy + hh)
-        if x1 - x0 < 4 or y1 - y0 < 4:
-            return False
-        region = frame[y0:y1, x0:x1, :3].astype(np.int16)
-        r, g, b = region[..., 0], region[..., 1], region[..., 2]
-        mask = (
-            (g > 120)
-            & (b > 110)
-            & (r < 120)
-            & ((g - r) > 35)
-            & ((b - r) > 25)
-        )
-        return float(mask.mean()) >= 0.20
-
     def _inventory_step(self, now: float, gray: np.ndarray, frame=None):
         if self.inv_step == "BAIT":
             x, y, sc = self._locate_bait(gray)
@@ -924,44 +840,13 @@ class Bot:
                 return
             self.act.click(x, y)
             self.inv_bait_point = (x, y)
-            self.inv_select_retries = 0
             self.inv_use_clicked = False
             self.inv_use_retries = 0
             if sc:
                 self.log("Klik Cacing di (%d, %d) skor %.2f" % (int(x), int(y), sc))
-            self.inv_step = "SELECT"
+            self.inv_step = "USE"
             self.inv_step_time = now
-        elif self.inv_step == "SELECT":
-            if self._bait_selected(frame, self.inv_bait_point):
-                self.inv_step = "USE"
-                self.inv_step_time = now
-                self.log("Cacing terpilih -> klik Gunakan")
-                return
-            if now - self.inv_step_time >= self.worm_verify:
-                if self.inv_select_retries < self.worm_retries:
-                    self.inv_select_retries += 1
-                    self.act.click(self.inv_bait_point[0], self.inv_bait_point[1])
-                    self.inv_step_time = now
-                    self.log(
-                        "Cacing belum terlihat terpilih -> klik ulang Cacing (%d)"
-                        % self.inv_select_retries
-                    )
-                else:
-                    self._fail_cycle(now, "Cacing tidak terpilih setelah diklik")
         elif self.inv_step == "USE":
-            if not self._bait_selected(frame, self.inv_bait_point):
-                if self.inv_select_retries < self.worm_retries:
-                    self.inv_select_retries += 1
-                    self.act.click(self.inv_bait_point[0], self.inv_bait_point[1])
-                    self.inv_step = "SELECT"
-                    self.inv_step_time = now
-                    self.log(
-                        "Pilihan Cacing hilang -> klik ulang Cacing (%d)"
-                        % self.inv_select_retries
-                    )
-                else:
-                    self._fail_cycle(now, "Cacing tidak terpilih lagi sebelum Gunakan")
-                return
             if now - self.inv_step_time >= self.bait_delay:
                 x, y, sc = self._locate_use(gray)
                 self.act.click(x, y)
@@ -973,26 +858,15 @@ class Bot:
                     self.log("Klik Gunakan di (%d, %d) skor %.2f" % (int(x), int(y), sc))
         elif self.inv_step == "WAIT_CLOSE":
             if now - self.inv_step_time >= self.use_retry:
-                if not self._bait_selected(frame, self.inv_bait_point):
-                    if self.inv_select_retries < self.worm_retries:
-                        self.inv_select_retries += 1
-                        self.inv_use_clicked = False
-                        self.act.click(self.inv_bait_point[0], self.inv_bait_point[1])
-                        self.inv_step = "SELECT"
-                        self.inv_step_time = now
-                        self.log(
-                            "Panel belum tertutup dan Cacing tidak terpilih -> klik ulang Cacing (%d)"
-                            % self.inv_select_retries
-                        )
-                    else:
-                        self._fail_cycle(now, "panel tidak tertutup dan Cacing tidak terpilih")
-                elif self.inv_use_retries < 2:
+                if self.inv_use_retries < 2:
                     self.inv_use_retries += 1
                     self.act.click(self.inv_use_point[0], self.inv_use_point[1])
                     self.inv_step_time = now
                     self.log("Panel belum tertutup -> klik Gunakan lagi (%d)" % self.inv_use_retries)
                 else:
-                    self._fail_cycle(now, "panel tidak tertutup setelah klik Gunakan")
+                    self._fail_cycle(
+                        now, "tombol Gunakan tidak bereaksi (panel tetap terbuka)"
+                    )
 
     # ---- satu tick -----------------------------------------------------
     async def tick(self, now: float, frame: np.ndarray):

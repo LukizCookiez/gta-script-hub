@@ -12,6 +12,14 @@ dist/
 *.exe
 .test-data/
 artifacts/
+profiles.json
+profiles/
+launcher.log
+launcher.log.*
+update-preferences.json
+runs/
+debug/
+exports/
 .env
 .env.*
 !.env.example

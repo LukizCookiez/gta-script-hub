@@ -209,6 +209,7 @@ def desktop_snapshot(playwright, processes: Processes, endpoint: str, data: Path
         if seed:
             page.locator("#switch-account").click()
             page.locator("#username").fill("Update Handoff Operator")
+            page.locator("#account-server").fill("Local test")
             page.get_by_role("button", name="Buat & masuk").click()
             page.locator("#modal").wait_for(state="hidden", timeout=10000)
             result = page.evaluate("""async () => {

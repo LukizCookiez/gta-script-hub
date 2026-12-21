@@ -161,7 +161,7 @@ function badge(id) {
   return `<span class="status-badge" data-script-status="${esc(id)}" data-status="${status}"><span class="status-dot"></span><span>${stateNames[status]}</span></span>`;
 }
 function heading(title, description, action = "") {
-  return `<div class="page-heading"><div><div class="page-kicker">SAMP / ARSY ASIA</div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
+  return `<div class="page-heading"><div><div class="page-kicker">SAMP / COMMAND HUB</div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
 }
 function empty(title, description, action = "") {
   return `<div class="empty-state"><h2>${title}</h2><p>${description}</p>${action}</div>`;
@@ -187,7 +187,7 @@ function updateShell() {
     ? `${profile.role} / Lokal`
     : "Buat profil lokal";
   $("#profile-avatar").textContent = profile ? initials(profile.username) : "?";
-  $("#server-name").textContent = profile?.server || "Arsy Asia GTA";
+  $("#server-name").textContent = profile?.server || "Belum ada profil";
   fillLogFilters();
   updateMetrics(state.data.metrics);
 }
@@ -291,7 +291,7 @@ function renderDashboard() {
   return `<div class="dash-shell">
     <header class="dash-head">
       <div class="dash-heading">
-        <div><div class="page-kicker">SAMP / ARSY ASIA</div><h1>Dashboard</h1><p>Pilih skrip, jalankan sesi, dan pantau target game dari satu papan.</p></div>
+        <div><div class="page-kicker">SAMP / COMMAND HUB</div><h1>Dashboard</h1><p>Pilih skrip, jalankan sesi, dan pantau target game dari satu papan.</p></div>
         <div class="dash-head-actions"><button class="heading-action" data-stop-all>${icon("stop")} Stop All</button><button class="heading-action" data-add>${icon("plus")} Skrip baru</button></div>
       </div>
       <div class="dash-status">
@@ -1198,9 +1198,7 @@ const fishingLabels = {
   inv_ready_timeout_ms: "Timeout panel inventory siap (ms)",
   inv_settle_ms: "Settle panel inventory (ms)",
   inv_ready_frames: "Frame stabil inventory",
-  worm_select_retries: "Retry pilih umpan",
   worm_click_hold_ms: "Hold klik umpan (ms)",
-  worm_verify_timeout_ms: "Timeout verifikasi umpan (ms)",
   use_verify_timeout_ms: "Timeout verifikasi Gunakan (ms)",
   phase_stuck_timeout_ms: "Timeout fase macet (ms)",
   window_grace_ms: "Toleransi fokus hilang (ms)",
@@ -1212,10 +1210,6 @@ const fishingLabels = {
   post_fish_timeout_ms: "Timeout prompt pasca-mancing (ms)",
   reset_stable_ms: "Stabil sebelum recast (ms)",
   retry_same_key_ms: "Jeda ulang tombol mini-game (ms)",
-  key_retry_max: "Batas ulang tombol mini-game",
-  key_retry_backoff_ms: "Backoff ulang tombol (ms)",
-  key_retry_max_interval_ms: "Batas jeda ulang tombol (ms)",
-  key_stuck_reset_ms: "Jeda reset tombol macet (ms)",
   bite_end_gap_ms: "Jeda akhir gigitan (ms)",
   pending_timeout_ms: "Timeout menunggu bar (ms)",
   cast_loss_timeout_ms: "Timeout bar hilang (ms)",
@@ -1260,8 +1254,17 @@ function fishingFields(config) {
       JSON.stringify(cfg.calibration_profiles),
     ],
   ];
-  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div><div class="field"><label for="af-input_mode">Metode keystroke</label><select id="af-input_mode" name="af_input_mode" required><option value="scan" ${cfg.input_mode === "scan" ? "selected" : ""}>Scan code (DirectInput)</option><option value="vk" ${cfg.input_mode === "vk" ? "selected" : ""}>Virtual key (lama)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label><label class="checkbox-field"><input type="checkbox" name="af_post_fish_enabled" ${cfg.post_fish_enabled ? "checked" : ""}>Kirim ALT → N → Y setelah memancing</label></details>`;
+  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div><div class="field"><label for="af-input_mode">Metode keystroke</label><select id="af-input_mode" name="af_input_mode" required><option value="vk" ${cfg.input_mode === "vk" ? "selected" : ""}>VK + scancode (default)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label><label class="checkbox-field"><input type="checkbox" name="af_post_fish_enabled" ${cfg.post_fish_enabled ? "checked" : ""}>Kirim ALT → N → Y setelah memancing</label></details>`;
 }
+
+const LEGACY_FISHING_KEYS = new Set([
+  "worm_select_retries",
+  "worm_verify_timeout_ms",
+  "key_retry_max",
+  "key_retry_backoff_ms",
+  "key_retry_max_interval_ms",
+  "key_stuck_reset_ms",
+]);
 
 function validateFishing(cfg) {
   const defaults = state.data.defaults.autofish;
@@ -1269,7 +1272,9 @@ function validateFishing(cfg) {
     !cfg ||
     typeof cfg !== "object" ||
     Array.isArray(cfg) ||
-    Object.keys(cfg).some((key) => !(key in defaults))
+    Object.keys(cfg).some(
+      (key) => !(key in defaults) && !LEGACY_FISHING_KEYS.has(key),
+    )
   )
     throw new Error("Bagian autofish tidak valid.");
   for (const [key, [min, max]] of Object.entries(state.data.autofish_ranges))
@@ -1501,7 +1506,7 @@ function openAuth() {
   modal(
     "Account & Profiles",
     "Profil lokal di perangkat ini. Tidak memerlukan password.",
-    `${state.data.profiles.length ? `<div class="modal-choices">${state.data.profiles.map((p) => `<button class="profile-row ${p.id === profile?.id ? "active" : ""}" data-modal-switch="${esc(p.id)}"><span class="avatar">${esc(initials(p.username))}</span><span class="profile-details"><strong>${esc(p.username)}</strong><span class="muted"> · ${esc(p.server)}</span></span>${p.id === profile?.id ? icon("check") : icon("switch")}</button>`).join("")}</div><div class="modal-divider">ATAU TAMBAH PROFIL</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" placeholder="Nama profil kamu" minlength="2" maxlength="48" required autocomplete="off"></div><div class="field"><label for="account-server">Server target</label><input id="account-server" name="server" value="Arsy Asia GTA" minlength="2" maxlength="64" required></div><p class="field-help">Setiap profil memiliki config.json dan daftar favorit sendiri.</p><p id="modal-error" class="form-error" role="alert"></p><div class="modal-footer"><button type="button" data-close>Batal</button><button type="submit" class="primary">Buat & masuk</button></div></form>`,
+    `${state.data.profiles.length ? `<div class="modal-choices">${state.data.profiles.map((p) => `<button class="profile-row ${p.id === profile?.id ? "active" : ""}" data-modal-switch="${esc(p.id)}"><span class="avatar">${esc(initials(p.username))}</span><span class="profile-details"><strong>${esc(p.username)}</strong><span class="muted"> · ${esc(p.server)}</span></span>${p.id === profile?.id ? icon("check") : icon("switch")}</button>`).join("")}</div><div class="modal-divider">ATAU TAMBAH PROFIL</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" placeholder="Nama profil kamu" minlength="2" maxlength="48" required autocomplete="off"></div><div class="field"><label for="account-server">Server target</label><input id="account-server" name="server" placeholder="Nama server tujuan" minlength="2" maxlength="64" required></div><p class="field-help">Setiap profil memiliki config.json dan daftar favorit sendiri.</p><p id="modal-error" class="form-error" role="alert"></p><div class="modal-footer"><button type="button" data-close>Batal</button><button type="submit" class="primary">Buat & masuk</button></div></form>`,
   );
   $$("[data-close]", $("#modal")).forEach(
     (button) => (button.onclick = closeModal),

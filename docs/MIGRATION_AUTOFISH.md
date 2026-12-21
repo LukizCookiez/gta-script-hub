@@ -11,10 +11,10 @@ Sumber: `D:\opencode\macro-sanandreas`. Tujuan: `D:\opencode\gta-script-hub`. Fo
 | `autofish/vision.py` | `autofish/vision.py` | Matching tetap; pembacaan file PNG menggunakan bytes+imdecode agar path Unicode Windows bekerja, dan capture memiliki close(). |
 | `autofish/winput.py` | `autofish/winput.py` | Input Win32 dan deteksi fokus dipertahankan; key-up/mouse-up dalam finally. |
 | `autofish/config.py` | `autofish/config.py` | Normalizer legacy dan tes kompatibilitas dipertahankan; bridge memakai validasi strict tambahan. |
-| `autofish/paths.py` | `autofish/paths.py` | Aset dari resource bundle atau folder editable; config default worker dari environment snapshot, tidak dari CWD. |
+| `autofish/paths.py` | `autofish/paths.py` | Aset dari resource bundle atau folder editable; worker membaca snapshot dari environment, sedangkan config standalone disalin ke folder data pengguna. |
 | `auto_fish.py` | `scripts/auto_fish.py` + `autofish/hub.py` | Adapter standar `--config`, `--stop-file`, `--mode`; tidak membuka GUI Tkinter. |
 | `assets/*.png` | `assets/autofish/*.png` | Delapan file identik. Startup membuat salinan editable di data pengguna. |
-| `config.json` | `data/autofish-config.json` | Salinan identik berisi 29 pengaturan sumber. Menjadi seed preset fishing. |
+| `config.json` | `data/autofish-config.json` | Salinan identik berisi 29 pengaturan sumber. Menjadi seed preset fishing read-only di bundle. |
 | `tests/mock_test.py` | `tests/autofish/scenarios.py` | Simulator lama; lima skenario dibungkus menjadi tes pytest. |
 | `tests/test_config.py` | `tests/autofish/legacy_config.py` | Uji sanitasi config sumber dipanggil melalui pytest. |
 | `tests/test_paths.py` | `tests/autofish/test_integration.py` | Ekspektasi path ditulis ulang untuk kontrak hub, bukan config di sebelah executable. |
@@ -63,7 +63,7 @@ Stop membuat file marker yang dibaca melalui event adapter. Engine memeriksanya 
 
 Windows Job Object mencakup worker dan turunannya. Untuk cleanup, supervisor menunggu proses benar-benar selesai sebelum mempublikasikan Stopped. Penantian handle ditambahkan setelah diagnosis menunjukkan penghitung active-process job dapat nol lebih cepat daripada handle proses menjadi signaled.
 
-Resource immutable berasal dari `Path(__file__).resolve()` dan `_MEIPASS` pada build frozen. Mutable config dan template berada di `%APPDATA%\gta-script-hub`, atau override `GTA_SCRIPT_HUB_DATA_DIR`. Tidak ada ketergantungan ke path sumber `macro-sanandreas` saat runtime. Delapan PNG bundled disalin hanya jika file tujuannya belum ada. Kalibrasi dapat dilakukan pada file dengan nama yang sama di `assets/autofish` data pengguna; backup sebelum mengganti. Jika template hilang, startup mengisi ulang file yang belum ada dari bundle. Template yang korup tidak ditimpa; engine mengeluarkan error.
+Resource immutable berasal dari `Path(__file__).resolve()` dan `_MEIPASS` pada build frozen. Mutable config dan template berada di `%APPDATA%\gta-script-hub`, atau override `GTA_SCRIPT_HUB_DATA_DIR`. Pemanggilan standalone `load_config()`/`save_config()` tanpa snapshot worker memakai `%APPDATA%\gta-script-hub\autofish-config.json` yang disalin sekali dari seed bundle bila belum ada, sehingga tidak pernah menulis ke folder instalasi atau source. Tidak ada ketergantungan ke path sumber `macro-sanandreas` saat runtime. Delapan PNG bundled disalin hanya jika file tujuannya belum ada. Kalibrasi dapat dilakukan pada file dengan nama yang sama di `assets/autofish` data pengguna; backup sebelum mengganti. Jika template hilang, startup mengisi ulang file yang belum ada dari bundle. Template yang korup tidak ditimpa; engine mengeluarkan error.
 
 ## Menguji dan memakai build
 

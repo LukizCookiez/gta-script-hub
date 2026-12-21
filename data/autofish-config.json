@@ -30,9 +30,7 @@
   "use_button": null,
   "inv_settle_ms": 120,
   "inv_ready_frames": 1,
-  "worm_select_retries": 2,
   "worm_click_hold_ms": 70,
-  "worm_verify_timeout_ms": 700,
   "use_verify_timeout_ms": 1200,
   "phase_stuck_timeout_ms": 6000,
   "window_grace_ms": 500,
@@ -45,10 +43,6 @@
   "post_fish_timeout_ms": 2500,
   "reset_stable_ms": 350,
   "retry_same_key_ms": 550,
-  "key_retry_max": 3,
-  "key_retry_backoff_ms": 350,
-  "key_retry_max_interval_ms": 2000,
-  "key_stuck_reset_ms": 1500,
   "bite_end_gap_ms": 450,
   "prompt_uncertain_ms": 900,
   "fishing_grace_ms": 2500,
@@ -66,5 +60,5 @@
   "widescreen": "auto",
   "calibration_profiles": {},
   "debug_overlay": false,
-  "input_mode": "scan"
+  "input_mode": "vk"
 }

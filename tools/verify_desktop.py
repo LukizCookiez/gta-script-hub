@@ -151,6 +151,7 @@ print("[OK] Desktop worker selesai", flush=True)
                 assert exposed == ["invoke"], exposed
                 page.locator("#switch-account").click()
                 page.locator("#username").fill("Desktop Operator")
+                page.locator("#account-server").fill("Local test")
                 page.get_by_role("button", name="Buat & masuk").click()
                 expect(page.locator("#modal")).not_to_be_visible()
                 verified = page.evaluate("""async () => {

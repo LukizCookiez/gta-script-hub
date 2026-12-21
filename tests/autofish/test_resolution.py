@@ -132,6 +132,8 @@ def test_structural_layout_detects_scaled_inventory(width, height):
 def test_calibration_creates_profile_and_overlay_per_widescreen(
     tmp_path, monkeypatch, width, height, widescreen
 ):
+    monkeypatch.setenv("GTA_SCRIPT_HUB_DATA_DIR", str(tmp_path / "user-data"))
+
     def fake_bait(self, gray):
         x, y, w, h = self.last_layout.cells[1]
         return x + w / 2.0, y + h / 2.0, 0.9
@@ -164,7 +166,8 @@ def test_calibration_creates_profile_and_overlay_per_widescreen(
     assert image is not None and image.shape == (height, width, 3)
 
 
-def test_calibrate_frame_blank_frame_raises():
+def test_calibrate_frame_blank_frame_raises(tmp_path, monkeypatch):
+    monkeypatch.setenv("GTA_SCRIPT_HUB_DATA_DIR", str(tmp_path / "user-data"))
     cfg = load_config(None)
     with pytest.raises(ValueError, match="tidak terdeteksi"):
         calibrate_frame(cfg, np.zeros((720, 1280, 3), dtype=np.uint8), save_overlay=False)
@@ -254,7 +257,10 @@ def test_annotate_and_overlay_files_are_saved_uniquely(tmp_path):
 
 
 @pytest.mark.parametrize("width,height", RESOLUTIONS)
-def test_bot_uses_calibration_profile_and_structural_buttons(width, height):
+def test_bot_uses_calibration_profile_and_structural_buttons(
+    width, height, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GTA_SCRIPT_HUB_DATA_DIR", str(tmp_path / "user-data"))
     frame = synthetic_inventory(width, height)
     gray = vision.to_gray(frame)
     layout = vision.detect_inventory_layout(gray)
@@ -288,6 +294,7 @@ def test_engine_run_calibration_with_frame_and_hub_flag(tmp_path, monkeypatch):
         return x + w / 2.0, y + h / 2.0, 0.9
 
     monkeypatch.setattr(Bot, "_locate_bait", fake_bait)
+    monkeypatch.setenv("GTA_SCRIPT_HUB_DATA_DIR", str(tmp_path / "user-data"))
     cfg = load_config(None)
     frame = synthetic_inventory(1280, 720)
     logs = []

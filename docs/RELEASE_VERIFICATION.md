@@ -1,5 +1,29 @@
 # Verifikasi rilis
 
+## Verifikasi lokal 1.3.4
+
+Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Ruff | `ruff check autofish launcher app.py tests tools` lulus |
+| Compile | `python -m compileall -q autofish launcher app.py tools tests` lulus |
+| Suite pytest | 585 lulus, 5 dilewati (244.53 dtk) |
+| Fresh install | `tests/test_fresh_start.py` lulus; data dir kosong mulai tanpa profil, config runtime di `%APPDATA%`, bundle hanya allowlist generik |
+| Multi-resolusi | Fixture sintetis 1278x1022 dan matriks 1024x768, 1280x1024, 1280x720, 1920x1080, 2560x1080 lulus untuk prompt N/Y/ALT serta widescreen on/off/auto |
+| Input dan fokus | Test VK + scancode lulus; hub auto-minimize; helper fokus hanya menyentuh jendela game allowlist |
+| Verifikasi live 1280x1024 | Mode penuh: 2 ikan, 48 tekanan, 0 gagal final; 3 siklus cast gagal karena bar menghilang (kemungkinan sampah); prompt N/Y/ALT dan auto-focus bekerja; inventaris ditutup dengan ESC; foreground `gta_sa.exe` |
+| Verifikasi live 1920x1080 | Run pertama memuat event HIU RAKSASA dan perlu ALT manual; run kedua 2 ikan, 54 tekanan, 0 gagal final, 2 siklus sampah dihitung gagal cast, prompt N/Y/ALT dan auto-focus bekerja, 3 crop `key_stuck` |
+| Build lokal | `cmd /c build.bat` exit 0; `tools/verify_build.py` PASS, resource PE 1.3.4.0, bundle hanya data generik allowlist, smoke worker dan selftest Auto Fishing lulus |
+| Audit identitas | Pencarian nama personal/komunitas lama di kode, UI, data, dan bundle tanpa hasil; data runtime tidak dibundel ke executable |
+
+### Belum diverifikasi
+
+- Live test 1024x768 dan 1280x800 belum dijalankan.
+- Installer Inno Setup 1.3.4 belum dijalankan di mesin lokal karena `ISCC.exe` tidak tersedia; build dan verifikasi installer berjalan di CI.
+- Build belum ditandatangani sertifikat code-signing; jalur signing dengan sertifikat nyata belum diuji.
+- Perubahan 1.3.4 belum di-commit, di-push, atau diterbitkan sebagai Release.
+
 ## Verifikasi lokal 1.3.3
 
 Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.

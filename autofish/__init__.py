@@ -1,4 +1,4 @@
-"""Auto Fishing untuk SAMP Arsy Asia."""
+"""Auto Fishing untuk SA-MP (template matching tanpa OCR)."""
 
 from __future__ import annotations
 

@@ -2,6 +2,14 @@
 
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
+## v1.3.4: Auto Fishing prototype stabil, fokus hub, dan fresh install bersih
+
+- Alur Auto Fishing kembali mengikuti prototype: buka inventaris lewat chat, klik Cacing dan Gunakan, deteksi gigitan, lalu tekan N/Y/ALT; input default memakai VK + scancode.
+- Koordinat memakai anchor relatif dan template multi-resolusi untuk 4:3, 16:9, 16:10, dan ultrawide; prompt tetap terbaca dengan widescreen on/off/auto.
+- Hub otomatis minimize saat Auto Fishing dimulai dan helper fokus hanya menyentuh jendela game allowlist, sehingga `gta-script-hub.exe` tidak lagi memblokir input ke `gta_sa.exe`.
+- Profil, config, log, dan debug runtime dipindah ke `%APPDATA%\gta-script-hub`; fresh install mulai tanpa profil/preset pribadi dan build hanya membundel allowlist data generik.
+- Verifikasi: 585 tes lulus, 5 dilewati; `ruff` dan `compileall` bersih; live 1280x1024 dan 1920x1080 masing-masing 2 ikan, 0 gagal final; build `.exe` lolos `verify_build` tanpa artefak pribadi.
+
 ## v1.3.3: Auto Fishing prompt lebih akurat dan retry terkendali
 
 - Pembaca prompt `N`/`Y`/`ALT` memakai skala HUD 4:3 dan ambang confidence; crop debug `key_stuck_*.png` disimpan setelah 3 retry tanpa perubahan.

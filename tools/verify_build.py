@@ -6,38 +6,193 @@ import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 
 root = Path(__file__).resolve().parent.parent
-parser = argparse.ArgumentParser()
-parser.add_argument(
-    "--executable", type=Path, default=root / "gta-script-hub.exe"
+
+ALLOWED_DATA = frozenset({"config.json", "autofish-config.json", "scripts.json"})
+ALLOWED_WEB = frozenset(
+    {
+        "index.html",
+        "styles.css",
+        "app.js",
+        "lucide.min.js",
+        "command-hub.svg",
+        "LUCIDE-LICENSE.txt",
+    }
 )
-args = parser.parse_args()
-exe = args.executable.resolve()
-with tempfile.TemporaryDirectory(prefix="hub-build-") as directory:
-    report_path = Path(directory) / "report.json"
-    env = {**os.environ, "GTA_SCRIPT_HUB_DATA_DIR": str(Path(directory) / "data")}
-    process = subprocess.run(
-        [str(exe), "--smoke-test", "--report", str(report_path)],
-        env=env,
-        cwd=directory,
-        timeout=90,
-    )
-    if not report_path.exists():
+ALLOWED_SCRIPTS = frozenset({"auto_fish.py", "standalone_template.py"})
+ALLOWED_AUTOFISH_ASSETS = frozenset(
+    {
+        "bait_cacing.png",
+        "bar_memancing.png",
+        "bar_menggigit.png",
+        "inv_gunakan.png",
+        "inv_title.png",
+        "key_alt.png",
+        "key_n.png",
+        "key_y.png",
+    }
+)
+FORBIDDEN_RUNTIME_FILES = frozenset(
+    {"profiles.json", "launcher.log", "update-preferences.json"}
+)
+FORBIDDEN_RUNTIME_PARTS = frozenset({"profiles", "debug", "artifacts", "runs", "exports"})
+
+
+def bundled_path_violations(names: Iterable[str]) -> list[str]:
+    """Return bundled archive paths that must never ship to users."""
+    violations: set[str] = set()
+    for raw in names:
+        name = raw.replace("\\", "/")
+        lowered = name.lower()
+        parts = lowered.split("/")
+        base = parts[-1]
+        if (
+            base in FORBIDDEN_RUNTIME_FILES
+            or base.startswith("launcher.log.")
+            or base == ".env"
+            or base.startswith(".env.")
+        ):
+            violations.add(f"runtime/private file bundled: {name}")
+        if any(part in FORBIDDEN_RUNTIME_PARTS for part in parts):
+            violations.add(f"runtime/private path bundled: {name}")
+        if name.startswith("data/"):
+            if name[len("data/") :] not in ALLOWED_DATA:
+                violations.add(f"unexpected data file bundled: {name}")
+        elif name.startswith("web/"):
+            if name[len("web/") :] not in ALLOWED_WEB:
+                violations.add(f"unexpected web file bundled: {name}")
+        elif name.startswith("scripts/"):
+            if name[len("scripts/") :] not in ALLOWED_SCRIPTS:
+                violations.add(f"unexpected script bundled: {name}")
+        elif name.startswith("assets/autofish/"):
+            if name[len("assets/autofish/") :] not in ALLOWED_AUTOFISH_ASSETS:
+                violations.add(f"unexpected autofish asset bundled: {name}")
+    return sorted(violations)
+
+
+def verify_bundle(exe: Path) -> None:
+    from PyInstaller.archive.readers import CArchiveReader
+
+    reader = CArchiveReader(str(exe))
+    entries = {name.replace("\\", "/"): name for name in reader.toc}
+    violations = bundled_path_violations(entries)
+    if violations:
         raise SystemExit(
-            f"Build smoke test tidak menghasilkan report (exit {process.returncode})."
+            "Bundle contains private or unexpected files: " + "; ".join(violations)
         )
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    evidence = root / "artifacts" / "build-smoke.json"
-    evidence.parent.mkdir(exist_ok=True)
-    evidence.write_text(
-        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+    required = {
+        *(f"data/{name}" for name in ALLOWED_DATA),
+        *(f"web/{name}" for name in ALLOWED_WEB),
+        *(f"scripts/{name}" for name in ALLOWED_SCRIPTS),
+        *(f"assets/autofish/{name}" for name in ALLOWED_AUTOFISH_ASSETS),
+    }
+    missing = sorted(required - set(entries))
+    if missing:
+        raise SystemExit("Bundle is missing required resources: " + ", ".join(missing))
+
+    def load_json(name: str) -> object:
+        return json.loads(reader.extract(entries[name]).decode("utf-8"))
+
+    scripts = load_json("data/scripts.json")
+    if not isinstance(scripts, list) or not scripts:
+        raise SystemExit("Bundled data/scripts.json must be a non-empty list.")
+    for entry in scripts:
+        if (
+            not isinstance(entry, dict)
+            or entry.get("custom") is not False
+            or entry.get("demo") is not False
+            or entry.get("path") not in ALLOWED_SCRIPTS
+        ):
+            raise SystemExit(
+                f"Bundled data/scripts.json contains a non-bundled script: {entry!r}"
+            )
+
+    autofish = load_json("data/autofish-config.json")
+    if not isinstance(autofish, dict) or autofish.get("calibration_profiles") != {}:
+        raise SystemExit(
+            "Bundled data/autofish-config.json must not contain calibration profiles."
+        )
+    if set(autofish) & {"profiles", "username", "server", "role"}:
+        raise SystemExit("Bundled data/autofish-config.json contains profile fields.")
+
+    config = load_json("data/config.json")
+    if not isinstance(config, dict):
+        raise SystemExit("Bundled data/config.json must be an object.")
+    if config.get("favorite_scripts") != [] or config.get("script_auto_restart", {}) != {}:
+        raise SystemExit("Bundled data/config.json contains profile presets.")
+    autofish_section = config.get("autofish")
+    if isinstance(autofish_section, dict) and autofish_section.get(
+        "calibration_profiles"
+    ) != {}:
+        raise SystemExit("Bundled data/config.json contains calibration profiles.")
+    if set(config) & {"profiles", "username", "server", "role"}:
+        raise SystemExit("Bundled data/config.json contains profile fields.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--executable", type=Path, default=root / "gta-script-hub.exe"
     )
-    print(json.dumps(report, indent=2, ensure_ascii=False))
-    if process.returncode != 0 or not report["ok"] or not report.get("autofish_ok"):
-        raise SystemExit(1)
+    args = parser.parse_args()
+    exe = args.executable.resolve()
+    verify_bundle(exe)
+    mutable_names = ("profiles.json", "profiles", "launcher.log", "runs")
+    adjacent_before = {
+        name: (exe.parent / name).exists() for name in mutable_names
+    }
+    with tempfile.TemporaryDirectory(prefix="hub-build-") as directory:
+        data_root = Path(directory) / "data"
+        report_path = Path(directory) / "report.json"
+        env = {
+            **os.environ,
+            "GTA_SCRIPT_HUB_DATA_DIR": str(data_root),
+        }
+        process = subprocess.run(
+            [str(exe), "--smoke-test", "--report", str(report_path)],
+            env=env,
+            cwd=directory,
+            timeout=90,
+        )
+        if not report_path.exists():
+            raise SystemExit(
+                f"Build smoke test tidak menghasilkan report (exit {process.returncode})."
+            )
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        evidence = root / "artifacts" / "build-smoke.json"
+        evidence.parent.mkdir(exist_ok=True)
+        evidence.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        if process.returncode != 0 or not report["ok"] or not report.get("autofish_ok"):
+            raise SystemExit(1)
+        if Path(report.get("data_dir", "")).resolve() != data_root.resolve():
+            raise SystemExit(
+                f"Smoke test wrote outside isolated data directory: {report.get('data_dir')!r}"
+            )
+        profiles_path = data_root / "profiles.json"
+        if not profiles_path.is_file():
+            raise SystemExit("Fresh install did not create profiles.json in user data.")
+        profiles = json.loads(profiles_path.read_text(encoding="utf-8"))
+        stored = profiles.get("profiles") if isinstance(profiles, dict) else None
+        if (
+            not isinstance(stored, list)
+            or len(stored) != 1
+            or not str(stored[0].get("username", "")).startswith("Smoke-")
+        ):
+            raise SystemExit(
+                f"Fresh install seeded unexpected profiles: {profiles!r}"
+            )
+    for name in mutable_names:
+        if not adjacent_before[name] and (exe.parent / name).exists():
+            raise SystemExit(
+                f"Fresh launch wrote mutable data next to executable: {name}"
+            )
 
     version_text = (root / "launcher" / "version.py").read_text(encoding="utf-8")
     version_match = re.search(
@@ -97,3 +252,9 @@ with tempfile.TemporaryDirectory(prefix="hub-build-") as directory:
         f"PASS: EXE carries PE version resource {expected} "
         f"(company: {found['CompanyName']}, product: {found['ProductName']})."
     )
+    print("PASS: bundle contains only allowlisted generic data and resources; fresh launch is isolated.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
