@@ -1,5 +1,18 @@
 # Verifikasi rilis
 
+## Verifikasi lokal 1.3.5
+
+Tanggal: 23 Desember 2026. Windows x64, Python 3.13.1, PyInstaller 6.20.0, Inno Setup 6.7.4.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Regresi | Ruff dan `node --check web/app.js` lulus. Pytest: 587 lulus, 5 dilewati karena izin symlink Windows, cakupan 80,15%. |
+| EXE dan installer | Versi PE aplikasi 1.3.5.0, installer 1.3.5. Smoke test dan selftest tanpa input game lulus. EXE hasil ekstraksi installer identik dengan EXE root. Keduanya belum ditandatangani. |
+| Updater lokal | Verifikasi checksum dan `update-manifest.json` lulus. Dengan aset lokal, updater 1.3.4 menawarkan 1.3.5 dan memvalidasi installer. Versi 1.3.5 tidak menawarkan pembaruan yang sama. |
+| Uji manual sebelum kenaikan versi | Pengguna mengonfirmasi instalasi di atas versi lama, peluncuran dari shortcut, profil dan konfigurasi tetap utuh, serta F10 lalu Alt+Tab berulang tanpa layar kosong pada installer 1.3.4 dengan perbaikan ini. |
+
+Instalasi 1.3.5, uji langsung di GTA dengan build 1.3.5, dan pembaruan melalui GitHub belum dijalankan.
+
 ## Verifikasi lokal 1.3.4
 
 Tanggal: 21 Desember 2026. Lingkungan: Windows x64, Python 3.13.1 x64. Hasil di bawah hanya mencakup pemeriksaan yang benar-benar dijalankan.

@@ -202,44 +202,34 @@ def test_live_actuator_drops_failed_send_from_action_log(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_minimize_hub_windows_only_touches_own_or_hub_titled_windows(monkeypatch):
-    state = {
-        "windows": [101, 102, 103, 104, 105],
-        "proc": {
-            101: "gta-script-hub.exe",      # hub frozen
-            102: "python.exe",              # hub mode source/dev (judul hub)
-            103: "chrome.exe",              # proses asing: jangan disentuh
-            104: "gta_sa.exe",              # game: jangan diminimalkan
-            105: "pythonw.exe",             # proses sendiri (pid sama)
-        },
-        "title": {
-            101: "gta-script-hub",
-            102: "Auto Fishing | gta-script-hub",
-            103: "gta-script-hub - Chrome",  # proses asing, judul mirip
-            104: "GTA: San Andreas",
-            105: "",
-        },
-        "pid": {101: 501, 102: 502, 103: 503, 104: 504, 105: 999},
-        "minimized": [],
-    }
-    monkeypatch.setattr(winput, "_top_level_windows", lambda: state["windows"])
-    monkeypatch.setattr(winput, "_root_window", lambda hwnd: hwnd)
-    monkeypatch.setattr(winput, "window_process_name", lambda hwnd: state["proc"][hwnd])
-    monkeypatch.setattr(winput, "_window_pid", lambda hwnd: state["pid"][hwnd])
-    monkeypatch.setattr(winput, "_window_title", lambda hwnd: state["title"].get(hwnd, ""))
-    monkeypatch.setattr(winput, "os", SimpleNamespace(getpid=lambda: 999))
+@pytest.mark.parametrize("process", ["gta-script-hub.exe", "python.exe"])
+def test_minimize_hub_windows_only_posts_once_to_launcher(monkeypatch, process):
+    messages = []
+    monkeypatch.setattr(winput, "_top_level_windows", lambda: pytest.fail("scan HWND"))
+    monkeypatch.setattr(winput, "_root_window", lambda h: 101 if h == 102 else h)
+    monkeypatch.setattr(winput, "_window_pid", lambda h: 501)
+    monkeypatch.setattr(winput, "_window_title", lambda h: "" if h == 103 else "gta-script-hub")
+    monkeypatch.setattr(winput, "window_process_name", lambda h: "chrome.exe" if h == 104 else process)
+    monkeypatch.setattr(winput, "_own_process_names", lambda: {process})
     monkeypatch.setattr(
         winput,
         "user32",
         SimpleNamespace(
-            IsWindowVisible=lambda hwnd: True,
-            IsIconic=lambda hwnd: False,
-            ShowWindow=lambda hwnd, cmd: state["minimized"].append((hwnd, cmd)) or 1,
+            IsWindowVisible=lambda h: h != 105,
+            IsIconic=lambda h: h == 106,
+            ShowWindow=lambda *_: pytest.fail("synchronous minimize"),
+            PostMessageW=lambda *args: messages.append(args) or 1,
         ),
     )
-    assert winput.minimize_hub_windows() == 3
-    assert {hwnd for hwnd, _cmd in state["minimized"]} == {101, 102, 105}
-    assert all(cmd == winput.SW_MINIMIZE for _hwnd, cmd in state["minimized"])
+    for target in ("", "invalid", "999:101", "501:102", "501:103", "501:104", "501:105", "501:106"):
+        monkeypatch.setenv("GTA_HUB_LAUNCHER_WINDOW", target)
+        assert winput.minimize_hub_windows() == 0, target
+
+    monkeypatch.setenv("GTA_HUB_LAUNCHER_WINDOW", "501:101")
+    assert winput.minimize_hub_windows() == 1
+    # A focus retry after the user restores the launcher must not minimize it again.
+    assert winput.minimize_hub_windows() == 0
+    assert messages == [(101, 0x0112, 0xF020, 0)]
 
 
 def test_find_game_window_rejects_own_process_even_when_foreground(monkeypatch):

@@ -1,5 +1,29 @@
 "use strict";
 
+if (document.querySelector('meta[name="hub-token"]').content === "desktop") {
+  const lastReport = new Map();
+  function reportError(event) {
+    const kind = event.type;
+    const now = performance.now();
+    if (now - lastReport.get(kind) < 1000) return;
+    lastReport.set(kind, now);
+    const error = event.error ?? event.reason;
+    const location = typeof error?.stack === "string" && error.stack.match(/app\.js:(\d+):(\d+)/);
+    const payload = {
+      kind,
+      name: typeof error?.name === "string" ? error.name : "Unknown",
+      line: event.lineno || Number(location?.[1]) || 0,
+      column: event.colno || Number(location?.[2]) || 0,
+    };
+    // A failed diagnostic must not trigger another unhandled rejection.
+    const send = () => api("ui_diagnostic", payload).catch(() => {});
+    if (window.pywebview?.api?.invoke) send();
+    else window.addEventListener("pywebviewready", send, { once: true });
+  }
+  window.addEventListener("error", reportError);
+  window.addEventListener("unhandledrejection", reportError);
+}
+
 const iconNames = {
   dashboard: "LayoutDashboard",
   library: "Library",

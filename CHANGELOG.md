@@ -2,6 +2,12 @@
 
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
+## v1.3.5: Perbaikan layar kosong setelah F10 dan Alt+Tab
+
+- Memperbaiki layar kosong setelah F10 lalu Alt+Tab dari GTA:SA:MP. Tampilan kembali normal atau maksimal tanpa kehilangan perubahan konfigurasi yang belum disimpan.
+- Hanya jendela utama launcher yang diminimalkan, sekali per sesi Auto Fishing. Logika mancing dan tombol kontrol tetap sama.
+- `launcher.log` kini mencatat perubahan status jendela, kegagalan proses WebView2, dan error JavaScript.
+
 ## v1.3.4: Auto Fishing prototype stabil, fokus hub, dan fresh install bersih
 
 - Alur Auto Fishing kembali mengikuti prototype: buka inventaris lewat chat, klik Cacing dan Gunakan, deteksi gigitan, lalu tekan N/Y/ALT; input default memakai VK + scancode.

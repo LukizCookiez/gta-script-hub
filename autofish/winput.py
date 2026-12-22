@@ -78,8 +78,9 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 GA_ROOT = 2
 GA_ROOTOWNER = 3
 SW_SHOW = 5
-SW_MINIMIZE = 6
 SW_RESTORE = 9
+WM_SYSCOMMAND = 0x0112
+SC_MINIMIZE = 0xF020
 
 # "vk" mengirim VK + scancode sekaligus (perilaku yang terbukti diterima game);
 # "scan" hanya scancode dan dipertahankan sebagai mode low-level/legacy.
@@ -106,6 +107,8 @@ user32.IsWindowVisible.argtypes = (wt.HWND,)
 user32.IsWindowVisible.restype = wt.BOOL
 user32.IsIconic.argtypes = (wt.HWND,)
 user32.IsIconic.restype = wt.BOOL
+user32.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+user32.PostMessageW.restype = wt.BOOL
 user32.ShowWindow.argtypes = (wt.HWND, ctypes.c_int)
 user32.ShowWindow.restype = wt.BOOL
 user32.ShowWindowAsync.argtypes = (wt.HWND, ctypes.c_int)
@@ -435,47 +438,24 @@ def _window_pid(hwnd):
     return int(pid.value) if pid.value else None
 
 
-_PYTHON_PROCESS_NAMES = frozenset({"python.exe", "pythonw.exe"})
-
-
-def _is_hub_window(hwnd, own_pid: int, hub_names) -> bool:
-    """True hanya untuk jendela hub/aplikasi sendiri, bukan proses asing."""
-    if _window_pid(hwnd) == own_pid:
-        return True
-    name = window_process_name(hwnd)
-    if name in hub_names:
-        return True
-    # Mode source/dev: hub (webview) dan worker berjalan di proses Python
-    # terpisah, sehingga pid berbeda; judul jendela hub memuat "gta-script-hub".
-    if name in _PYTHON_PROCESS_NAMES:
-        return "gta-script-hub" in _window_title(hwnd).lower()
-    return False
-
-
 def minimize_hub_windows() -> int:
-    """Minimize hanya jendela hub/proses sendiri yang terlihat.
-
-    Jendela proses lain (Discord, Explorer, dsb.) tidak pernah disentuh.
-    """
-    own_pid = os.getpid()
-    hub_names = set(OWN_PROCESS_NAMES)
-    minimized = 0
-    seen = set()
-    for hwnd in _top_level_windows():
-        root = _root_window(hwnd)
-        if not root or root in seen:
-            continue
-        seen.add(root)
-        try:
-            if not user32.IsWindowVisible(root) or user32.IsIconic(root):
-                continue
-            if not _is_hub_window(root, own_pid, hub_names):
-                continue
-            if user32.ShowWindow(root, SW_MINIMIZE):
-                minimized += 1
-        except Exception:
-            continue
-    return minimized
+    """Antrekan satu permintaan minimize ke thread UI launcher per worker."""
+    # Consume only this worker's copy, so focus retries leave a restored hub alone.
+    target = os.environ.pop("GTA_HUB_LAUNCHER_WINDOW", "")
+    if not target:
+        return 0
+    try:
+        pid, hwnd = map(int, target.split(":"))
+        if (
+            hwnd <= 0 or _window_pid(hwnd) != pid or _root_window(hwnd) != hwnd
+            or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd)
+            or window_process_name(hwnd) not in _own_process_names()
+            or _window_title(hwnd) != "gta-script-hub"
+        ):
+            return 0
+        return int(bool(user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)))
+    except (ValueError, OSError, ctypes.ArgumentError):
+        return 0
 
 
 def _is_foreground_root(hwnd) -> bool:
@@ -538,8 +518,8 @@ def force_foreground(hwnd) -> bool:
 def activate_game_window(targets) -> bool:
     """Fokuskan jendela game dari daftar target, tanpa menyentuh proses asing.
 
-    Bila jendela game ditemukan, jendela hub sendiri diminimalkan lebih dulu
-    agar tidak menutupi/mencuri fokus. Bila game tidak ditemukan, tidak ada
+    Bila jendela game ditemukan, minta launcher meminimalkan diri sekali
+    sebelum aktivasi. Bila game tidak ditemukan, tidak ada
     jendela yang diubah.
     """
     hwnd = find_game_window(targets)

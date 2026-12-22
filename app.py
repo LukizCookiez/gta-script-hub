@@ -63,6 +63,7 @@ class AppController:
         self._metrics_at = 0.0
         self._metrics_lock = threading.Lock()
         self._startup_at = time.time()
+        self._last_js_error: dict[str, float] = {}
         self.logger = logging.getLogger(f"hub-{id(self)}")
         self.logger.setLevel(logging.INFO)
         from logging.handlers import RotatingFileHandler
@@ -73,6 +74,7 @@ class AppController:
             backupCount=2,
             encoding="utf-8",
         )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         self.logger.addHandler(handler)
         self._cpu_times = psutil.cpu_times()
         self.updater = UpdateService(
@@ -108,6 +110,7 @@ class AppController:
             with self._mutation_lock:
                 operations = {
                     "bootstrap": self._bootstrap,
+                    "ui_diagnostic": self._ui_diagnostic,
                     "start": self._start,
                     "stop": self._stop,
                     "pause": self._pause,
@@ -145,6 +148,22 @@ class AppController:
                 "ok": False,
                 "error": "Operasi gagal. Detail tersimpan di launcher.log pada folder data.",
             }
+
+    def _ui_diagnostic(self, payload: dict) -> None:
+        kind = payload.get("kind")
+        line, column = payload.get("line", 0), payload.get("column", 0)
+        if (
+            self.window is None or kind not in ("error", "unhandledrejection")
+            or any(type(n) is not int or not 0 <= n <= 10_000_000 for n in (line, column))
+        ):
+            raise ValueError("Diagnostik UI tidak valid.")
+        name = payload.get("name")
+        if name not in ("Error", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "DOMException"):
+            name = "Unknown"
+        now = time.monotonic()
+        if now - self._last_js_error.get(kind, -1) >= 1:
+            self._last_js_error[kind] = now
+            self.logger.error("JS %s %s %d:%d", kind, name, line, column)
 
     def _profile(self) -> dict[str, Any]:
         payload = self.profiles.load()
@@ -280,6 +299,79 @@ class AppController:
             self.logger.error("Serah-terima installer gagal; aplikasi tetap terbuka.")
             self._install_error = "Pemasangan update belum dimulai. Hentikan skrip dan coba lagi."
             self._installing = False
+
+    def _attach_webview(self) -> None:
+        """before_show runs on the WinForms UI thread, as do Resize and Timer.Tick."""
+        from System.Windows.Forms import FormWindowState, Timer
+
+        form = self.window.native
+        view = form.webview
+        os.environ["GTA_HUB_LAUNCHER_WINDOW"] = f"{os.getpid()}:{form.Handle.ToInt64()}"
+        previous = form.WindowState
+        timer = Timer()
+        timer.Interval = 120
+
+        def resize(sender, _):
+            nonlocal previous
+            timer.Stop()
+            state = sender.WindowState
+            if state != previous:
+                if state == FormWindowState.Minimized:
+                    self.logger.info("WebView2 minimized")
+                elif previous == FormWindowState.Minimized or state == FormWindowState.Normal:
+                    self.logger.info("WebView2 restored to %s", state)
+                previous = state
+            if state != FormWindowState.Minimized:
+                timer.Start()
+
+        def repaint(sender, _):
+            sender.Stop()
+            if (self._closed.is_set() or form.WindowState == FormWindowState.Minimized
+                    or view.IsDisposed or view.Disposing or not view.IsHandleCreated or not view.Visible):
+                return
+            try:
+                form.PerformLayout()
+                size = view.ClientSize
+                if size.Width > 0 and size.Height > 0:
+                    view.Invalidate(True)
+                    view.Update()
+                    self.logger.info("WebView2 resized %dx%d repaint", size.Width, size.Height)
+            except Exception as exc:
+                self.logger.warning("WebView2 repaint failed: %s", type(exc).__name__)
+
+        def failed(_, args):
+            self.logger.error("WebView2 ProcessFailed kind=%s reason=%s exit=%s",
+                              args.ProcessFailedKind, args.Reason, args.ExitCode)
+
+        def exited(_, args):
+            self.logger.info("WebView2 BrowserProcessExited kind=%s pid=%s",
+                             args.BrowserProcessExitKind, args.BrowserProcessId)
+
+        def ready(sender, args):
+            if args is not None and not args.IsSuccess:
+                self.logger.error("WebView2 initialization failed: %s", type(args.InitializationException).__name__)
+                return
+            try:
+                core = sender.CoreWebView2
+                core.ProcessFailed += failed
+                environment = core.Environment
+                environment.BrowserProcessExited += exited
+                self.logger.info("WebView2 ready pid=%s", core.BrowserProcessId)
+            except Exception as exc:
+                self.logger.warning("WebView2 diagnostics unavailable: %s", type(exc).__name__)
+
+        def closing():
+            form.Resize -= resize
+            timer.Dispose()
+            os.environ.pop("GTA_HUB_LAUNCHER_WINDOW", None)
+
+        timer.Tick += repaint
+        form.Resize += resize
+        self.window.events.closing += closing
+        if view.CoreWebView2 is None:
+            view.CoreWebView2InitializationCompleted += ready
+        else:
+            ready(view, None)
 
     def start_updates(self) -> None:
         def check_periodically() -> None:
@@ -666,6 +758,8 @@ def main() -> int:
             background_color="#0B0D12",
             text_select=True,
         )
+        if sys.platform == "win32":
+            controller.window.events.before_show += controller._attach_webview
         controller.window.events.closing += controller.shutdown
         controller.window.events.loaded += controller.start_updates
         webview.start(gui="edgechromium", private_mode=True)

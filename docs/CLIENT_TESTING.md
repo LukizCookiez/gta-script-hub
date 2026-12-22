@@ -49,7 +49,7 @@ Lakukan hanya pada lingkungan game yang mengizinkan penggunaan skrip. Pilih mode
 
 Repository dan aset rilis publik, sehingga installer dan pembaruan dapat diunduh tanpa login atau token GitHub. Aplikasi memeriksa `releases/latest` secara publik dan memverifikasi SHA-256 installer sebelum dipasang. Tidak ada PAT yang diminta, disimpan, atau dikirim ke frontend; berkas kredensial lama tidak dipakai oleh updater publik.
 
-Gunakan rilis yang tersedia di halaman Releases publik. Untuk v1.3.0 tanpa rilis lebih baru, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
+Gunakan rilis yang tersedia di halaman Releases publik. Jika tidak ada rilis yang lebih baru dari versi terpasang, hasil yang diharapkan adalah informasi versi terbaru atau pesan akses/jaringan yang sesuai. Jangan mengubah versi atau memasang file acak agar popup muncul.
 
 - [ ] Buka Settings / Build: tidak ada form token atau tombol hubungkan GitHub. Sakelar pemeriksaan otomatis, **Check for updates**, dan status pemeriksaan terakhir tampil sesuai preferensi di `update-preferences.json`.
 - [ ] Periksa update secara manual melalui **Check for updates**. Periksa juga pemicu saat startup dan interval enam jam selama aplikasi berjalan. Bila interval belum diamati, tandai **Belum diuji**; jangan mengubah jam Windows untuk mempercepatnya.
