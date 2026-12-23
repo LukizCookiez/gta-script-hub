@@ -40,7 +40,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=["webview.platforms.edgechromium", "webview.platforms.winforms", "autofish.hub", "autofish.engine", "autofish.diagnostics"],
     hookspath=[],
-    excludes=["tkinter", "PyQt5", "PyQt6", "PySide6", "pytest", "playwright"],
+    excludes=["tkinter", "PyQt5", "PyQt6", "PySide6", "pytest", "playwright", "PIL"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

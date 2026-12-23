@@ -75,7 +75,7 @@ Saat migrasi, build integrasi ditulis ke `dist/fishing-integration/gta-script-hu
 4. Pilih **Tes umpan** atau **Memancing lengkap**. Buka game windowed/borderless dan fokuskan jendelanya. Saat launcher atau aplikasi lain di depan, engine menunggu.
 5. Stop melalui UI atau F10. Aktifkan auto-restart hanya jika ingin kegagalan teknis/siklus diulang sesuai batas.
 
-Dependency OpenCV, NumPy, Pillow, dan MSS ikut build. Tkinter, imageio-ffmpeg, build lama, serta rekaman frame pengujian tidak ikut. Dependency source dikunci pada `requirements.txt`; versi terpasang kompatibel menurut `uv pip check`.
+Build menyertakan OpenCV, NumPy, dan MSS. Sejak 1.3.5, OpenCV juga membaca frame JPG/PNG untuk replay offline. Build tidak menyertakan Pillow, Tkinter, imageio-ffmpeg, build lama, atau rekaman frame pengujian. Versi dependensi dikunci di `requirements.txt`.
 
 ## Bukti verifikasi
 

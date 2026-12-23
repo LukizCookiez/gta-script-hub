@@ -10,7 +10,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image
 
 from .paths import asset_dir
 
@@ -1084,16 +1083,24 @@ class ReplaySource:
         )
         if not self.files:
             raise FileNotFoundError("tidak ada frame di %s" % folder)
-        with Image.open(self.files[0]) as im:
-            self.W, self.H = im.size
         self._cached_idx = -1
         self._cached = None
         self.index = 0
+        self.H, self.W = self.grab_frame().shape[:2]
 
     def grab_frame(self, rect=None) -> np.ndarray:
         idx = self.index
         if idx != self._cached_idx:
-            with Image.open(self.files[idx]) as im:
-                self._cached = np.asarray(im.convert("RGB"))
+            path = Path(self.files[idx])
+            encoded = np.frombuffer(path.read_bytes(), dtype=np.uint8)
+            # Koordinat replay mengikuti piksel asli, tanpa rotasi EXIF.
+            flags = cv2.IMREAD_COLOR_RGB | cv2.IMREAD_IGNORE_ORIENTATION
+            try:
+                frame = cv2.imdecode(encoded, flags) if encoded.size else None
+            except cv2.error as exc:
+                raise OSError(f"Frame replay tidak valid: {path}") from exc
+            if frame is None:
+                raise OSError(f"Frame replay tidak valid: {path}")
+            self._cached = frame
             self._cached_idx = idx
         return self._cached

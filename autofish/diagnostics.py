@@ -17,12 +17,11 @@ def selftest(config: dict, log) -> None:
     import cv2
     import numpy
     import mss
-    import PIL
     from .bot import Bot, NullActuator
     from .vision import read_template, ScreenSource
 
     log(
-        f"[INFO] Selftest tanpa input game. OpenCV={cv2.__version__}, NumPy={numpy.__version__}, Pillow={PIL.__version__}, MSS={mss.__version__}"
+        f"[INFO] Selftest tanpa input game. OpenCV={cv2.__version__}, NumPy={numpy.__version__}, MSS={mss.__version__}"
     )
     for name in TEMPLATES:
         image = read_template(name)

@@ -1,6 +1,12 @@
 # Verifikasi rilis
 
-## Verifikasi lokal 1.3.5
+## Verifikasi 1.3.5
+
+Audit [Checks pada `2308fcb`](https://github.com/LukizCookiez/gta-script-hub/actions/runs/51267278779) gagal. Pengujian lokal dengan perintah audit yang sama melaporkan CVE-2026-137940 pada Pillow 13.0.0. **Jangan distribusikan installer lokal dari `2308fcb`.** Gunakan installer hasil workflow Release untuk tag `v1.3.5` dan cocokkan dengan `SHA256SUMS` dari rilis yang sama.
+
+Setelah Pillow dilepas, `pip check`, `pip-audit -r requirements.txt --strict --progress-spinner off`, Ruff, dan 5 tes replay serta diagnostik lulus secara lokal. Tes replay memakai Python 3.13.18 tanpa Pillow. Pengujian lengkap dan pembuatan installer baru dijalankan melalui GitHub Actions.
+
+### Hasil lokal sebelum pelepasan Pillow (`2308fcb`)
 
 Tanggal: 23 Desember 2026. Windows x64, Python 3.13.1, PyInstaller 6.20.0, Inno Setup 6.7.4.
 
