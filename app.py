@@ -23,9 +23,10 @@ if not getattr(sys, "frozen", False):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
+from launcher import mining
 from launcher.config_store import ConfigStore, DEFAULT_CONFIG
 from launcher.paths import data_dir, resource_dir
-from launcher.process_manager import ProcessManager
+from launcher.process_manager import ACTIVE, ProcessManager
 from launcher.profile_store import ProfileStore
 from launcher.script_registry import ScriptRegistry
 from launcher.storage import write_json
@@ -52,7 +53,7 @@ class AppController:
 
         prepare_assets(self.root)
         self.profiles = ProfileStore(self.root)
-        self.registry = ScriptRegistry(self.resources, self.root)
+        self.registry = ScriptRegistry(self.resources, self.root, local_scripts=(mining.ENTRY,))
         self.global_config = ConfigStore(self.root / "config.json")
         self.global_config.load()
         self.manager = ProcessManager(self.root, self.resources)
@@ -118,6 +119,7 @@ class AppController:
                     "restart": self._restart,
                     "stop_all": self._stop_all,
                     "save_config": self._save_config,
+                    "save_automine": self._save_automine,
                     "set_script_auto_restart": self._set_script_auto_restart,
                     "reset_config": self._reset_config,
                     "add_profile": self._add_profile,
@@ -185,15 +187,21 @@ class AppController:
             ),
             None,
         )
-        config = (
-            self.profiles.config_store(current["id"]).load()
-            if current
-            else self.global_config.load()
-        )
+        store = self.profiles.config_store(current["id"]) if current else self.global_config
+        config = store.load()
+        mining_error = ""
+        try:
+            preset = mining.load(store.path.with_name("automine.json") if current else None)
+        except (OSError, ValueError) as exc:
+            mining_error = str(exc)
+            preset = mining.load(None)
         return {
             **payload,
             "config": config,
             "defaults": DEFAULT_CONFIG,
+            "automine": preset,
+            "automine_error": mining_error,
+            "automine_ranges": mining.RANGES,
             "autofish_ranges": {
                 key: bounds
                 for key, bounds in _INT_LIMITS.items()
@@ -391,14 +399,27 @@ class AppController:
     def _launch_args(self, payload: dict) -> tuple:
         profile = self._profile()
         entry = self.registry.get(payload.get("script_id"))
-        mode = payload.get("mode", entry["modes"][0]["id"])
+        default_mode = "full" if entry["id"] == mining.ENTRY["id"] else entry["modes"][0]["id"]
+        mode = payload.get("mode", default_mode)
         if mode not in {m["id"] for m in entry["modes"]}:
             raise ValueError("Mode skrip tidak terdaftar.")
-        config = self.profiles.config_store(profile["id"]).load()
+        store = self.profiles.config_store(profile["id"])
+        config = store.load()
+        if entry["id"] == mining.ENTRY["id"]:
+            self._check_game_worker("auto-fishing")
+            config["automine"] = mining.snapshot(store.path.with_name("automine.json"), mode)
+        elif entry["id"] == "auto-fishing" and mode != "selftest":
+            self._check_game_worker(mining.ENTRY["id"])
         config["auto_restart"] = config["script_auto_restart"].get(
             entry["id"], config["auto_restart"]
         )
         return entry["id"], self.registry.resolve(entry), mode, config, profile["id"]
+
+    def _check_game_worker(self, other: str) -> None:
+        with self.manager.lock:
+            run = self.manager.runs.get(other)
+            if run and run.status in ACTIVE and run.mode != "selftest":
+                raise ValueError("Hentikan sesi game lain dahulu agar hotkey dan input tidak bentrok.")
 
     def _start(self, payload: dict) -> bool:
         if self._installing:
@@ -411,6 +432,9 @@ class AppController:
         return True
 
     def _pause(self, payload: dict) -> bool:
+        if payload.get("script_id") == mining.ENTRY["id"]:
+            # Suspending this process can freeze it with W held down.
+            raise ValueError("Jeda Auto Mining dengan hotkey di dalam game agar W dilepas.")
         self.manager.pause(payload.get("script_id"))
         return True
 
@@ -431,6 +455,15 @@ class AppController:
     def _save_config(self, payload: dict) -> dict:
         profile = self._profile()
         return self.profiles.config_store(profile["id"]).save(payload.get("config"))
+
+    def _save_automine(self, payload: dict) -> dict:
+        profile = self._profile()
+        with self.manager.lock:
+            run = self.manager.runs.get(mining.ENTRY["id"])
+            if run and run.status in ACTIVE:
+                raise ValueError("Hentikan Auto Mining sebelum mengubah kalibrasi atau hotkey.")
+        store = self.profiles.config_store(profile["id"])
+        return mining.save(store.path.with_name("automine.json"), payload.get("settings"))
 
     def _set_script_auto_restart(self, payload: dict) -> dict:
         profile = self._profile()

@@ -11,7 +11,17 @@ WEB_FILES = (
     "command-hub.svg",
     "LUCIDE-LICENSE.txt",
 )
-SCRIPT_FILES = ("auto_fish.py", "standalone_template.py")
+SCRIPT_FILES = ("auto_fish.py", "auto_mine.py", "standalone_template.py")
+AUTOMINE_ASSETS = (
+    "close.png",
+    "prompt_mine.png",
+    "prompt_smelt.png",
+    "radar.png",
+    "rock.png",
+    "scanner.png",
+    "smelter.png",
+    "success.png",
+)
 AUTOFISH_ASSETS = (
     "bait_cacing.png",
     "bar_memancing.png",
@@ -26,6 +36,7 @@ AUTOFISH_ASSETS = (
 datas = [
     *[(str(root / "web" / name), "web") for name in WEB_FILES],
     *[(str(root / "data" / name), "data") for name in DATA_FILES],
+    *[(str(root / "assets" / "automine" / name), "assets/automine") for name in AUTOMINE_ASSETS],
     *[
         (str(root / "assets" / "autofish" / name), "assets/autofish")
         for name in AUTOFISH_ASSETS
@@ -38,7 +49,7 @@ a = Analysis(
     pathex=[str(root)],
     binaries=[],
     datas=datas,
-    hiddenimports=["webview.platforms.edgechromium", "webview.platforms.winforms", "autofish.hub", "autofish.engine", "autofish.diagnostics"],
+    hiddenimports=["webview.platforms.edgechromium", "webview.platforms.winforms", "autofish.hub", "autofish.engine", "autofish.diagnostics", "automine.hub"],
     hookspath=[],
     excludes=["tkinter", "PyQt5", "PyQt6", "PySide6", "pytest", "playwright", "PIL"],
     noarchive=False,

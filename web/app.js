@@ -87,6 +87,7 @@ const activeStates = new Set([
   "restarting",
   "paused",
 ]);
+const miningId = "automine";
 const pageNames = {
   dashboard: "Dashboard",
   library: "Script Library",
@@ -261,6 +262,8 @@ function card(script) {
   const active = activeStates.has(statusOf(script.id));
   const config = state.data.config;
   const restart = config.script_auto_restart?.[script.id] ?? config.auto_restart;
+  const startLabel = script.id === miningId ? "Dry-run" : "Run Script";
+  const restartLabel = `Restart ${script.name}${script.id === miningId ? " (dry-run)" : ""}`;
   return `<article class="script-card" data-card="${esc(script.id)}" data-state="${statusOf(script.id)}">
     <div class="card-top"><div class="script-icon">${icon(script.icon)}</div>${badge(script.id)}</div>
     <div class="card-title-row"><h2>${esc(script.name)}</h2><button class="favorite" data-favorite="${esc(script.id)}" title="${favorite ? "Hapus dari" : "Tambah ke"} favorit" aria-label="Favorit ${esc(script.name)}" aria-pressed="${favorite}">${icon("star")}</button></div>
@@ -270,7 +273,7 @@ function card(script) {
       <label class="restart-setting"><span>Auto-restart</span><span class="restart-value">${restart ? "Aktif" : "Nonaktif"}</span><input type="checkbox" role="switch" data-auto-restart="${esc(script.id)}" aria-label="Auto-restart ${esc(script.name)}" aria-describedby="restart-help-${esc(script.id)}" ${restart ? "checked" : ""} ${currentProfile() ? "" : "disabled"}><span class="switch-track" aria-hidden="true"></span></label>
       <small id="restart-help-${esc(script.id)}">${currentProfile() ? `Saat crash · maks. ${config.retry_limit} retry · jeda ${config.restart_delay_ms / 1000} dtk.<br>Disimpan per profil. Berlaku pada Run/Restart berikutnya.` : "Pilih profil untuk mengatur auto-restart."}</small>
     </div>
-    <div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="Restart ${esc(script.name)}" title="Restart ${esc(script.name)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button><a class="icon-button runner-link" href="#runner/${esc(script.id)}" aria-label="Buka Runner ${esc(script.name)}" title="Buka Runner">${icon("terminal")}</a></div>
+    <div class="card-controls"><button class="${active ? "stop-button" : "run-button"}" data-action="${active ? "stop" : "start"}" data-start-label="${startLabel}" data-script="${esc(script.id)}" title="${active ? "Hentikan" : "Jalankan"} ${esc(script.name)}">${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : startLabel}</span></button><button class="icon-button" data-action="restart" data-script="${esc(script.id)}" aria-label="${esc(restartLabel)}" title="${esc(restartLabel)}">${icon("restart")}</button><button class="icon-button" data-details="${esc(script.id)}" aria-label="Pengaturan ${esc(script.name)}" title="Mode & pengaturan">${icon("sliders")}</button><a class="icon-button runner-link" href="#runner/${esc(script.id)}" aria-label="Buka Runner ${esc(script.name)}" title="Buka Runner">${icon("terminal")}</a></div>
   </article>`;
 }
 
@@ -401,33 +404,39 @@ function renderRunner() {
   const path = script.custom
     ? `${state.data.data_dir}\\scripts\\${script.path}`
     : `scripts/${script.path}`;
-  const mode = state.modes[id] || script.modes[0].id;
+  const mining = id === miningId;
+  const mode = (mining && active && run.mode) || state.modes[id] ||
+    (mining ? "full" : script.modes[0].id);
   const started = run.started_at
     ? new Date(run.started_at * 1000).toLocaleString("id-ID")
     : "Belum aktif";
-  const profile = state.data.profiles.find((p) => p.id === run.profile_id);
+  const profile = mining ? currentProfile() : state.data.profiles.find((p) => p.id === run.profile_id);
   const sound = getPreference("runner-sound") === "on";
   const logs = runnerLogs(id);
-  return `<div class="runner-page">
+  return `<div class="runner-page${mining ? " mine-runner" : ""}">
     <a class="back-link" href="#dashboard">${icon("dashboard")} Dashboard</a>
     <header class="runner-head">
       <div class="runner-identity"><div class="script-icon">${icon(script.icon)}</div><div><div class="page-kicker">RUNNER / ${esc(script.category).toUpperCase()}</div><h1>${esc(script.name)} ${script.demo ? '<span class="demo-tag">DEMO</span>' : ""}</h1><p>${esc(script.description)}</p><div class="runner-sub"><code>${esc(path)}</code><span>·</span>${badge(id)}<span>·</span><span>${script.modes.length} mode</span></div></div></div>
       <div class="runner-actions">
         <button class="primary" data-runner-action="start" ${active ? "disabled" : ""}>${icon("play")} Mulai</button>
-        <button data-runner-action="pause" ${status === "running" ? "" : "disabled"}>${icon("pause")} Jeda</button>
-        <button data-runner-action="resume" ${paused ? "" : "disabled"}>${icon("play")} Lanjutkan</button>
+        ${mining ? "" : `<button data-runner-action="pause" ${status === "running" ? "" : "disabled"}>${icon("pause")} Jeda</button>
+        <button data-runner-action="resume" ${paused ? "" : "disabled"}>${icon("play")} Lanjutkan</button>`}
         <button data-runner-action="restart" ${!active ? "disabled" : ""}>${icon("restart")} Ulangi</button>
         <button class="stop-button" data-runner-action="stop" ${!active ? "disabled" : ""}>${icon("stop")} Stop</button>
       </div>
     </header>
     <div class="runner-grid">
       <section class="panel runner-config">
-        <div class="panel-header"><div><h2>Sesi runner</h2><p>Mode dipakai pada Mulai atau Ulangi berikutnya.</p></div>${icon("sliders")}</div>
+        <div class="panel-header"><div><h2>Sesi runner</h2><p>${mining ? "Hentikan sesi sebelum mengganti mode atau hotkey." : "Mode dipakai pada Mulai atau Ulangi berikutnya."}</p></div>${icon("sliders")}</div>
         <div class="field"><label for="runner-mode">Mode eksekusi</label><select id="runner-mode">${script.modes.map((m) => `<option value="${esc(m.id)}" ${mode === m.id ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></div>
+        ${mining ? `<div class="mine-controls">
+          <p id="mine-guide" role="status"></p>
+          <button data-details="automine">${icon("sliders")} ${currentProfile() ? "Kalibrasi & hotkey" : "Pilih profil"}</button>
+        </div>` : ""}
         <label class="restart-setting runner-switch"><span>Auto-restart</span><span class="restart-value">${restart ? "Aktif" : "Nonaktif"}</span><input type="checkbox" role="switch" data-auto-restart="${esc(id)}" aria-label="Auto-restart ${esc(script.name)}" ${restart ? "checked" : ""} ${currentProfile() ? "" : "disabled"}><span class="switch-track" aria-hidden="true"></span></label>
         <label class="checkbox-field"><input id="runner-sound" type="checkbox" ${sound ? "checked" : ""}> Suara notifikasi saat sesi berhenti atau error</label>
         <dl class="info-list"><dt>Status</dt><dd>${badge(id)}</dd><dt>Worker PID</dt><dd>${run.pid || "Belum aktif"}</dd><dt>Mode runtime</dt><dd>${esc((script.modes.find((m) => m.id === run.mode) || {}).label || "Belum aktif")}</dd><dt>Mulai</dt><dd>${esc(started)}</dd><dt>Profil</dt><dd>${esc(profile?.username || "Belum dipilih")}</dd><dt>Retries</dt><dd>${run.retries || 0}</dd><dt>Exit code</dt><dd>${run.exit_code ?? "-"}</dd></dl>
-        <div class="runner-config-actions"><button id="runner-reload">${icon("restart")} Muat ulang config</button><a class="button-link" href="#config">Edit config</a><button data-details="${esc(id)}">${icon("sliders")} Detail</button></div>
+        <div class="runner-config-actions"><button id="runner-reload">${icon("restart")} Muat ulang config</button><a class="button-link" href="#config">${mining ? "Edit proses target" : "Edit config"}</a>${mining ? "" : `<button data-details="${esc(id)}">${icon("sliders")} Detail</button>`}</div>
       </section>
       <section class="panel runner-log-panel">
         <div class="panel-header"><div><h2>Log sesi</h2><p>Hanya output ${esc(script.name)}.</p></div>${icon("terminal")}</div>
@@ -911,17 +920,47 @@ function bindPage() {
     };
 }
 
+function miningBlocker(mode) {
+  if (!currentProfile()) return "Pilih profil lokal untuk menjalankan Auto Mining.";
+  if (state.data.automine_error) return state.data.automine_error;
+  if (mode === "full" && state.data.automine.dx_per_degree == null)
+    return "Pilih mode Kalibrasi, lalu simpan DX per derajat sebelum mengaktifkan input game.";
+  return "";
+}
+
+function updateMiningGuide() {
+  const guide = $("#mine-guide");
+  if (!guide) return;
+  const mode = $("#runner-mode").value;
+  const { hotkey_toggle: toggle, hotkey_quit: quit, calibration_dx: dx } = state.data.automine;
+  const hints = {
+    "dry-run": `Dry-run hanya membaca layar. Agar karakter bergerak, pilih Otomatis sebelum Mulai. Di GTA, ${toggle} untuk mulai atau jeda, ${quit} untuk keluar.`,
+    calibrate: `Di GTA, tekan ${toggle} berulang untuk menggeser kamera ${dx} DX per langkah. Saat berputar 180° ke kanan, tekan ${quit}. Salin dx_per_degree terakhir dari log.`,
+    full: `Setelah klik Mulai, kembali ke GTA. Saat teks ALT peleburan terlihat, tekan ${toggle} untuk menggerakkan karakter. Tekan ${toggle} lagi untuk jeda atau ${quit} untuk keluar.`,
+  };
+  const blocker = miningBlocker(mode);
+  guide.textContent = blocker || hints[mode];
+  guide.classList.toggle("blocked", Boolean(blocker));
+  updateRunnerControls();
+}
+
 function bindRunner() {
   const id = state.runnerId;
   const mode = $("#runner-mode");
-  if (mode)
+  if (mode && id === miningId) {
+    mode.disabled = activeStates.has(statusOf(id));
+    mode.setAttribute("aria-describedby", "mine-guide");
     mode.onchange = () => {
       state.modes[id] = mode.value;
+      updateMiningGuide();
     };
+    updateMiningGuide();
+  } else if (mode) {
+    mode.onchange = () => { state.modes[id] = mode.value; };
+  }
   $$("[data-runner-action]").forEach((button) => {
     button.onclick = async () => {
       const action = button.dataset.runnerAction;
-      if (mode) state.modes[id] = mode.value;
       if (action === "pause" || action === "resume") {
         const result = await perform(
           action,
@@ -931,7 +970,7 @@ function bindRunner() {
         if (result !== null) renderPage();
         return;
       }
-      await runAction(action, id);
+      await runAction(action, id, mode?.value);
       renderPage();
     };
   });
@@ -1091,14 +1130,13 @@ async function perform(operation, payload, success) {
     return null;
   }
 }
-async function runAction(action, id) {
+async function runAction(action, id, runnerMode) {
   const buttons = $$(`[data-script="${id}"]`);
   buttons.forEach((button) => (button.disabled = true));
   try {
     await api(action, {
       script_id: id,
-      mode:
-        state.modes[id] ||
+      mode: runnerMode || (id === miningId ? "dry-run" : state.modes[id]) ||
         state.data.scripts.find((s) => s.id === id).modes[0].id,
     });
     toast(
@@ -1138,13 +1176,17 @@ function updateRuntime() {
     const action = active ? "stop" : "start";
     if (button.dataset.action !== action) {
       button.dataset.action = action;
-      button.innerHTML = `${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : "Run Script"}</span>`;
+      button.innerHTML = `${icon(active ? "stop" : "play")}<span>${active ? "Stop Script" : esc(button.dataset.startLabel)}</span>`;
     }
     button.className = active ? "stop-button" : "run-button";
     button.title = `${active ? "Hentikan" : "Jalankan"} ${scriptName(id)}`;
     button.disabled = status === "stopping";
   });
   $$("[data-stop-all]").forEach((button) => (button.disabled = !active));
+  $$('[data-details="automine"]').forEach((button) => {
+    button.disabled = activeStates.has(statusOf(miningId));
+    button.title = button.disabled ? "Hentikan sesi untuk mengubah pengaturan" : "Kalibrasi & hotkey";
+  });
   syncSessionSlot();
   updateRunnerControls();
 }
@@ -1163,6 +1205,8 @@ function updateRunnerControls() {
           : action === "resume"
             ? status !== "paused"
             : !active;
+    if (state.runnerId === miningId && (action === "start" || action === "restart"))
+      button.disabled ||= !!miningBlocker($("#runner-mode").value);
   });
 }
 
@@ -1278,7 +1322,7 @@ function fishingFields(config) {
       JSON.stringify(cfg.calibration_profiles),
     ],
   ];
-  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Target fishing memakai daftar proses di bagian ini; Target process di bawah hanya untuk monitor. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div><div class="field"><label for="af-input_mode">Metode keystroke</label><select id="af-input_mode" name="af_input_mode" required><option value="vk" ${cfg.input_mode === "vk" ? "selected" : ""}>VK + scancode (default)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label><label class="checkbox-field"><input type="checkbox" name="af_post_fish_enabled" ${cfg.post_fish_enabled ? "checked" : ""}>Kirim ALT → N → Y setelah memancing</label></details>`;
+  return `<details class="panel fishing-settings"><summary>Auto Fishing · pengaturan hasil migrasi</summary><p class="field-help">Perintah inventory dan jeda chat memakai field bersama di bawah. Auto Fishing memakai daftar proses di bagian ini. Monitor dan Auto Mining memakai Target process di bawah. Simpan sebelum Run/Restart.</p><p class="field-help">Template yang dapat diedit: <code>${esc(state.data.autofish_assets)}</code>. File dengan nama yang sama tidak ditimpa saat aplikasi dibuka.</p><div class="field-grid">${texts.map(([key, label, value]) => `<div class="field"><label for="af-${key}">${label}</label><input id="af-${key}" name="af_${key}" value="${esc(value)}" required></div>`).join("")}<div class="field"><label for="af-match_threshold">Ambang template (0.4–0.99)</label><input id="af-match_threshold" name="af_match_threshold" type="number" step="0.001" min="0.4" max="0.99" value="${cfg.match_threshold}" required></div><div class="field"><label for="af-widescreen">Layar lebar (widescreen)</label><select id="af-widescreen" name="af_widescreen" required><option value="auto" ${cfg.widescreen === "auto" ? "selected" : ""}>Otomatis</option><option value="off" ${cfg.widescreen === "off" ? "selected" : ""}>Mati (4:3)</option><option value="on" ${cfg.widescreen === "on" ? "selected" : ""}>Hidup (lebar)</option></select></div><div class="field"><label for="af-input_mode">Metode keystroke</label><select id="af-input_mode" name="af_input_mode" required><option value="vk" ${cfg.input_mode === "vk" ? "selected" : ""}>VK + scancode (default)</option></select></div>${numberFields}</div><label class="checkbox-field"><input type="checkbox" name="af_cast_enabled" ${cfg.cast_enabled ? "checked" : ""}>Buka inventory otomatis pada mode lengkap</label><label class="checkbox-field"><input type="checkbox" name="af_beep_on_stop" ${cfg.beep_on_stop ? "checked" : ""}>Bunyi saat berhenti</label><label class="checkbox-field"><input type="checkbox" name="af_adaptive_pacing" ${cfg.adaptive_pacing ? "checked" : ""}>Pacing adaptif (sesuaikan FPS dan latency)</label><label class="checkbox-field"><input type="checkbox" name="af_debug_overlay" ${cfg.debug_overlay ? "checked" : ""}>Simpan overlay debug beranotasi</label><label class="checkbox-field"><input type="checkbox" name="af_post_fish_enabled" ${cfg.post_fish_enabled ? "checked" : ""}>Kirim ALT → N → Y setelah memancing</label></details>`;
 }
 
 const LEGACY_FISHING_KEYS = new Set([
@@ -1621,7 +1665,105 @@ async function createTemplate() {
   }
 }
 
+function openMiningSettings() {
+  const profile = currentProfile();
+  if (!profile) return openAuth();
+  const { automine: preset, automine_ranges: ranges, automine_error: error } = state.data;
+  if (error) {
+    modal("Pengaturan Auto Mining", "Periksa automine.json pada folder profil.",
+      `<p class="form-error" role="alert">${esc(error)}</p>
+       <div class="modal-footer"><button data-close>Tutup</button></div>`);
+    return;
+  }
+
+  function number(key, label) {
+    const [min, max] = ranges[key] || [-200, 200];
+    return `<div class="field">
+      <label for="am-${key}">${label}</label>
+      <input type="number" id="am-${key}" name="${key}" value="${esc(preset[key])}"
+        min="${min}" max="${max}" step="${key === "calibration_dx" || key === "mine_stall_max_retries" ? 1 : "any"}"
+        ${key === "dx_per_degree" ? 'placeholder="Belum diukur" aria-describedby="mine-dx-help"' : "required"}>
+    </div>`;
+  }
+
+  function hotkey(key, label) {
+    const options = Array.from({ length: 24 }, (_, i) => `F${i + 1}`);
+    return `<div class="field">
+      <label for="am-${key}">${label}</label>
+      <select id="am-${key}" name="${key}">${options.map((value) =>
+        `<option ${value === preset[key] ? "selected" : ""}>${value}</option>`).join("")}</select>
+    </div>`;
+  }
+
+  modal(
+    "Kalibrasi Auto Mining",
+    `Profil ${esc(profile.username)}. Perubahan berlaku pada sesi berikutnya.`,
+    `<form id="mine-form">
+      <div class="field-grid">
+        ${number("dx_per_degree", "DX per derajat")}
+        ${number("calibration_dx", "Langkah kalibrasi (DX)")}
+      </div>
+      <p class="field-help" id="mine-dx-help">Biarkan DX per derajat kosong sampai kamera terukur. Di Runner, pilih Kalibrasi dan putar kamera 180° ke kanan. Masukkan nilai dari log beserta tandanya.</p>
+      <div class="field-grid">
+        ${hotkey("hotkey_toggle", "Mulai / jeda atau satu langkah")}
+        ${hotkey("hotkey_quit", "Keluar dari sesi")}
+      </div>
+      <div class="field-grid">
+        ${number("walk_mine_sec", "Jalan ke tambang (detik)")}
+        ${number("walk_smelter_sec", "Jalan ke peleburan (detik)")}
+      </div>
+      <label class="checkbox-field"><input type="checkbox" name="stop_on_prompt" ${preset.stop_on_prompt ? "checked" : ""}> Gunakan petunjuk ALT visual untuk menentukan interaksi</label>
+      <p class="field-help">Jika aktif, prompt ALT yang terdeteksi memicu interaksi segera. Perjalanan ke tambang tetap memakai tap ALT sambil berjalan; opsi ini tidak mematikannya.</p>
+      <details>
+        <summary>Putaran, deteksi dan batas waktu</summary>
+        <div class="field-grid">
+          ${number("mine_turn_deg", "Putar ke tambang (°)")}
+          ${number("turn_step_deg", "Sudut per langkah (°)")}
+          ${number("zone_extra_sec", "Lanjut di zona merah (detik)")}
+          ${number("match_threshold", "Ambang kecocokan (0,8–1)")}
+          ${number("target_timeout_sec", "Tunggu target merah (detik)")}
+          ${number("smelt_timeout_sec", "Tunggu peleburan (detik)")}
+          ${number("max_walk_sec", "Batas jalan total (detik)")}
+          ${number("mine_stall_recovery_sec", "Pemulihan macet (detik)")}
+          ${number("mine_stall_max_retries", "Batas pemulihan macet")}
+        </div>
+        <p class="field-help">Estimasi jalan membantu menandai kemajuan rute; radar dan prompt menentukan interaksi. Peleburan kini mencoba ALT berkala sambil berjalan ke zona, lalu berhenti mengirim ALT ketika panel aktif.</p>
+        <label class="checkbox-field"><input type="checkbox" name="save_debug_frames" ${preset.save_debug_frames ? "checked" : ""}> Simpan PNG saat deteksi gagal. Gambar bisa memuat chat.</label>
+      </details>
+      <p id="modal-error" class="form-error" role="alert"></p>
+      <div class="modal-footer"><button type="button" data-close>Batal</button><button type="submit" class="primary">${icon("check")} Simpan</button></div>
+    </form>`,
+  );
+  const form = $("#mine-form");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const settings = {};
+    for (const field of form.elements) {
+      if (!field.name) continue;
+      if (field.type === "checkbox") settings[field.name] = field.checked;
+      else if (field.type === "number") settings[field.name] = field.value === "" ? null : field.valueAsNumber;
+      else settings[field.name] = field.value;
+    }
+    const submit = $('[type="submit"]', form);
+    submit.disabled = true;
+    try {
+      const saved = await api("save_automine", { settings });
+      if (profile.id !== currentProfile()?.id) return;
+      state.data.automine = saved;
+      updateMiningGuide();
+      if (form.isConnected) closeModal();
+      toast("Pengaturan Auto Mining disimpan untuk sesi berikutnya.");
+    } catch (error) {
+      if (form.isConnected) modalError(error.message);
+      else toast(error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+
 function openDetails(id) {
+  if (id === miningId) return openMiningSettings();
   const script = state.data.scripts.find((s) => s.id === id),
     run = state.states[id];
   const path = script.custom
@@ -1732,7 +1874,12 @@ function applySnapshot(data) {
   }
   state.sequence = data.sequence;
   updateMetrics(data.metrics);
-  updateRuntime();
+  if ($("#mine-guide") && (previous[miningId]?.status !== state.states[miningId]?.status ||
+      previous[miningId]?.pid !== state.states[miningId]?.pid)) {
+    renderPage();
+  } else {
+    updateRuntime();
+  }
   if (
     state.filter === "running" &&
     ["dashboard", "library"].includes(state.page) &&

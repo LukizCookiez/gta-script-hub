@@ -5,7 +5,7 @@ Prosedur untuk maintainer `LukizCookiez/gta-script-hub`. Repository dan aset Rel
 ## Versi dan sumber
 
 1. Tuntaskan perubahan lalu jalankan pemeriksaan dari commit yang akan dirilis. Pastikan working tree bersih; jangan membuat tag dari workspace yang masih berisi perubahan agen lain.
-2. Gunakan `APP_VERSION` pada `launcher/version.py` sebagai sumber versi tunggal; cocokkan versi installer, changelog, dan tag `vX.Y.Z` (atau `vX.Y.Z-prerelease` untuk pre-release SemVer). Untuk rilis ini gunakan `1.3.5` / `v1.3.5`; perubahan setelah rilis ini perlu menaikkan `APP_VERSION` lebih dulu. Jangan membuat tag versi uji yang lebih tinggi untuk memancing updater pengguna. Rilis v1.0.0 sampai v1.2.0 berstatus beta dan tidak boleh dipakai sebagai dasar klaim stabil.
+2. Gunakan `APP_VERSION` pada `launcher/version.py` sebagai sumber versi tunggal; cocokkan versi installer, changelog, dan tag `vX.Y.Z` (atau `vX.Y.Z-prerelease` untuk pre-release SemVer). Untuk rilis ini gunakan `1.3.7` / `v1.3.7`; perubahan setelah rilis ini perlu menaikkan `APP_VERSION` lebih dulu. Jangan membuat tag versi uji yang lebih tinggi untuk memancing updater pengguna. Rilis v1.0.0 sampai v1.2.0 berstatus beta dan tidak boleh dipakai sebagai dasar klaim stabil.
 3. Catat commit SHA lengkap, versi Python/dependency, versi compiler Inno Setup, serta tautan run CI jika ada. Dependency Python dipin di berkas requirements; catat juga input runtime/compiler yang benar-benar dipakai.
 
 ## Build lokal yang dapat diperiksa
@@ -22,15 +22,15 @@ cmd /c build.bat
 .venv\Scripts\python.exe tools\verify_desktop.py --exe
 powershell -NoProfile -File tools\build_installer.ps1 -SkipAppBuild
 powershell -NoProfile -File tools\verify_installer.ps1
-.venv\Scripts\python.exe tools\release_manifest.py generate --tag v1.3.5
-.venv\Scripts\python.exe tools\release_manifest.py verify --tag v1.3.5 --require-update-manifest
+.venv\Scripts\python.exe tools\release_manifest.py generate --tag v1.3.7
+.venv\Scripts\python.exe tools\release_manifest.py verify --tag v1.3.7 --require-update-manifest
 ```
 
 `build.bat` men-generate `tools/version_info.txt` dari `APP_VERSION` sebelum PyInstaller, lalu `tools/verify_build.py` memeriksa metadata PE executable. `-SkipAppBuild` membungkus executable yang baru diverifikasi tanpa membangunnya lagi. Jangan menggunakannya bila executable berasal dari commit lain. Tanpa opsi itu, `build_installer.ps1` memanggil `build.bat` terlebih dahulu. Bila compiler perlu ditentukan, gunakan `-IsccPath 'C:\lokasi\ISCC.exe'`; bootstrapper yang sudah diunduh dapat diberikan lewat `-WebView2BootstrapperPath`. Script memeriksa tanda tangan penerbit compiler yang diunduh dan bootstrapper Microsoft; hal ini tidak menandatangani aplikasi atau installer GTA Script Hub kecuali sertifikat diberikan lewat `-SignCertificatePfx`/`-SignCertificatePassword` (atau environment `SIGN_CERT_PFX`/`SIGN_CERT_PASSWORD`; lihat [CODE_SIGNING.md](CODE_SIGNING.md)).
 
 Hasil di `artifacts/release/` (ditulis oleh `build_installer.ps1`):
 
-- `GTA-Script-Hub-Setup-X.Y.Z.exe`: installer yang dibagikan; untuk versi ini `GTA-Script-Hub-Setup-1.3.5.exe`.
+- `GTA-Script-Hub-Setup-X.Y.Z.exe`: installer yang dibagikan; untuk versi ini `GTA-Script-Hub-Setup-1.3.7.exe`.
 - `SHA256SUMS`: checksum yang diperiksa `verify_installer.ps1`, `release_manifest.py`, dan updater; file ini wajib menjadi aset Releases bersama installer.
 - `SHA256SUMS.txt`: salinan byte-identik dari `SHA256SUMS` dengan baris akhir LF; juga wajib diunggah sebagai aset Releases.
 - `build-info.json`: versi, hash executable/installer/bootstrapper, status Authenticode (`app_signature_status`, `app_signature`, `installer_signature`), penerbit bootstrapper, dan versi compiler yang terpakai. `release_manifest.py verify` memvalidasi file ini bersama `SHA256SUMS`.
@@ -42,7 +42,7 @@ Untuk uji siklus instalasi otomatis, gunakan akun Windows uji bersih dengan WebV
 
 ```powershell
 powershell -NoProfile -File tools\verify_installer.ps1 -InstallTest
-.venv\Scripts\python.exe tools\verify_update_handoff.py --installer artifacts\release\GTA-Script-Hub-Setup-1.3.5.exe
+.venv\Scripts\python.exe tools\verify_update_handoff.py --installer artifacts\release\GTA-Script-Hub-Setup-1.3.7.exe
 ```
 
 Perintah ini benar-benar memasang, memasang ulang, dan menghapus aplikasi uji. Pemeriksaan sentinel membuktikan file data uji tetap ada; ini tidak menggantikan pemeriksaan profil nyata atau upgrade lintas versi. Lengkapi matriks [CLIENT_TESTING.md](CLIENT_TESTING.md), termasuk Windows tanpa Python, runtime yang belum ada, offline, shortcut, dan pemeliharaan data pengguna.
@@ -64,20 +64,20 @@ Kontrak rilis CI:
 
 Kesamaan hash berasal dari promosi file yang sama. Dokumen ini tidak menjanjikan build ulang dari sumber menghasilkan byte identik. Metadata build dan checksum harus ikut diperbarui bila file berubah; file yang berubah wajib diuji ulang.
 
-## Rilis 1.3.5 secara manual
+## Rilis 1.3.7 secara manual
 
 Setelah commit final dan pemeriksaan, gunakan workflow rilis dengan tag pada commit yang diuji. Ganti placeholder SHA sebelum menjalankan perintah berikut. Karena `release.yml` aktif untuk tag, push memulai build dan publikasi publik otomatis; jangan menjalankan `gh release create` kedua untuk tag itu.
 
 ```powershell
-git tag -a v1.3.5 <COMMIT_SHA_YANG_DIUJI> -m "GTA Script Hub v1.3.5"
-git push origin v1.3.5
+git tag -a v1.3.7 <COMMIT_SHA_YANG_DIUJI> -m "GTA Script Hub v1.3.7"
+git push origin v1.3.7
 ```
 
 Untuk jalur manual bila workflow rilis tidak aktif pada commit tersebut, siapkan installer, manifest checksum, serta tag yang cocok. Buat catatan dari changelog dengan tool yang sama:
 
 ```powershell
-.venv\Scripts\python.exe tools\release_manifest.py notes --tag v1.3.5 --output artifacts/release/release-notes.md
-gh release create v1.3.5 --repo LukizCookiez/gta-script-hub --verify-tag --draft --title "GTA Script Hub v1.3.5" --notes-file artifacts/release/release-notes.md artifacts/release/GTA-Script-Hub-Setup-1.3.5.exe artifacts/release/SHA256SUMS artifacts/release/SHA256SUMS.txt artifacts/release/build-info.json artifacts/release/update-manifest.json
+.venv\Scripts\python.exe tools\release_manifest.py notes --tag v1.3.7 --output artifacts/release/release-notes.md
+gh release create v1.3.7 --repo LukizCookiez/gta-script-hub --verify-tag --draft --title "GTA Script Hub v1.3.7" --notes-file artifacts/release/release-notes.md artifacts/release/GTA-Script-Hub-Setup-1.3.7.exe artifacts/release/SHA256SUMS artifacts/release/SHA256SUMS.txt artifacts/release/build-info.json artifacts/release/update-manifest.json
 ```
 
 ## Label beta untuk rilis v1.0.0 sampai v1.2.0

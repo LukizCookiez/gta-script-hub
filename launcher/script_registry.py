@@ -12,9 +12,12 @@ from .storage import read_json, write_json
 class ScriptRegistry:
     LEGACY_DEMO_IDS = frozenset({"auto-mining", "auto-inv", "custom-macro"})
 
-    def __init__(self, resources: Path, user_root: Path) -> None:
+    def __init__(
+        self, resources: Path, user_root: Path, *, local_scripts: tuple[dict, ...] = ()
+    ) -> None:
         self.resources = resources
         self.root = user_root
+        self.local_scripts = local_scripts
         self.path = self.root / "scripts.json"
         self.custom_root = self.root / "scripts"
         self.custom_root.mkdir(parents=True, exist_ok=True)
@@ -85,9 +88,19 @@ class ScriptRegistry:
         if remaining != entries:
             write_json(self.path, remaining)
 
-    def load(self) -> list[dict[str, Any]]:
+    def _stored_entries(self) -> list[dict[str, Any]]:
         entries = read_json(self.path)
         self._validate_entries(entries)
+        return entries
+
+    def load(self) -> list[dict[str, Any]]:
+        # Keep local workers out of scripts.json so an older installed build can read it.
+        entries = self._stored_entries()
+        for entry in self.local_scripts:
+            self.validate(entry)
+            if any(item["id"] == entry["id"] for item in entries):
+                raise ValueError(f"ID skrip {entry['id']} berbenturan dengan skrip lokal.")
+            entries.append(entry)
         return entries
 
     def _validate_entries(self, entries: Any) -> None:
@@ -165,8 +178,8 @@ class ScriptRegistry:
             or source.stat().st_size > 2_000_000
         ):
             raise ValueError("Pilih file Python .py dengan ukuran maksimal 2 MB.")
-        entries = self.load()
-        if len(entries) >= 100:
+        entries = self._stored_entries()
+        if len(entries) + len(self.local_scripts) >= 100:
             raise ValueError("Maksimal 100 skrip.")
         script_id = f"custom-{uuid.uuid4().hex[:12]}"
         target = self.custom_root / f"{script_id}.py"

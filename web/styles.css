@@ -1378,6 +1378,68 @@
   .runner-config .field {
     margin-top: 12px;
   }
+  .mine-controls {
+    display: grid;
+    gap: 12px;
+  }
+  #mine-guide,
+  #mine-form .field-help {
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  #mine-guide.blocked {
+    color: var(--amber);
+  }
+  [data-card="automine"] .card-controls .icon-button,
+  .mine-runner :is(button:not(.primary, .stop-button), .button-link),
+  #modal:has(#mine-form) .icon-button,
+  #mine-form button:not(.primary) {
+    border-color: #77879e;
+  }
+  [data-card="automine"] .run-button {
+    border-color: var(--accent);
+  }
+  :is([data-card="automine"], .mine-runner) .stop-button {
+    border-color: var(--red);
+  }
+  [data-card="automine"] .card-controls {
+    flex-wrap: wrap;
+  }
+  [data-card="automine"] .favorite {
+    margin: -9px -9px -9px 0;
+  }
+  #mine-form .field {
+    min-width: 0;
+  }
+  #mine-dx-help {
+    margin: -4px 0 18px;
+  }
+  #mine-form :is(input:not([type="checkbox"]), select, button),
+  #mine-form .checkbox-field,
+  #mine-form summary,
+  .mine-controls button {
+    min-height: 44px;
+    font-size: 12px;
+  }
+  #mine-form .checkbox-field,
+  #mine-form summary {
+    cursor: pointer;
+    margin: 0;
+  }
+  #mine-form summary {
+    line-height: 1.5;
+    padding: 13px 0;
+    font-weight: 600;
+    color: #a7f3d0;
+  }
+  #mine-form details {
+    border-top: 1px solid var(--border);
+    margin-top: 6px;
+  }
+  #mine-form .form-error:empty {
+    display: none;
+  }
   .runner-switch {
     margin-top: 12px;
     border-top: 1px solid var(--border);
@@ -2308,6 +2370,13 @@
   }
 }
 @layer responsive {
+  [data-card="automine"] .card-controls > *,
+  [data-card="automine"] .favorite,
+  .mine-runner :is(button, select, .button-link, .back-link, .checkbox-field),
+  #modal:has(#mine-form) .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   @media (min-width: 561px) {
     #main {
       height: calc(100dvh - 79px);

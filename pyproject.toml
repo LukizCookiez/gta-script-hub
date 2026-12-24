@@ -7,7 +7,7 @@ cache-dir = "artifacts/cache/ruff"
 
 [tool.coverage.run]
 data_file = "artifacts/coverage/.coverage"
-source = ["launcher", "app", "autofish"]
+source = ["launcher", "app", "autofish", "automine"]
 omit = ["launcher/smoke.py"]
 
 [tool.coverage.report]

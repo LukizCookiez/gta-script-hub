@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -389,6 +390,178 @@ raise SystemExit(7)
     )
 
 
+def test_automine_settings_modes_and_safe_dashboard(ui, controller, monkeypatch):
+    page, errors = ui
+    card = page.locator('[data-card="automine"]')
+    expect(card).to_contain_text("Dry-run")
+    card.locator(".runner-link").click()
+    expect(page.locator('[data-runner-action="start"]')).to_be_disabled()
+    expect(page.locator("#mine-guide")).to_contain_text("Pilih profil")
+    page.get_by_role("button", name="Pilih profil", exact=True).click()
+    expect(page.locator("#auth-form")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#modal")).not_to_be_visible()
+    page.locator(".back-link").click()
+    add_profile(page, "Mine Operator")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert card.locator(".card-controls > *").evaluate_all(
+        "nodes => nodes.every(n => n.offsetWidth >= 44 && n.offsetHeight >= 44)"
+    )
+    card.locator(".runner-link").click()
+    assert page.locator(".mine-runner").evaluate("""root =>
+        [...root.querySelectorAll('button, select, .button-link')]
+        .every(n => n.offsetWidth >= 44 && n.offsetHeight >= 44)""")
+    page.set_viewport_size({"width": 1380, "height": 960})
+    expect(page.locator("#runner-mode")).to_have_value("full")
+    expect(page.locator("#mine-guide")).to_contain_text("simpan DX per derajat")
+    expect(page.locator('[data-runner-action="pause"]')).to_have_count(0)
+    start = page.locator('[data-runner-action="start"]')
+    page.locator("#runner-mode").select_option("full")
+    expect(start).to_be_disabled()
+    expect(page.locator("#mine-guide")).to_contain_text("Kalibrasi")
+    page.locator("#runner-mode").select_option("calibrate")
+    expect(start).to_be_enabled()
+    expect(page.locator("#mine-guide")).to_contain_text("180°")
+    page.screenshot(path=str(ARTIFACTS / "automine-calibration.png"), full_page=True)
+    button = page.locator('[data-details="automine"]')
+    button.press("Enter")
+    expect(page.locator("#am-dx_per_degree")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("#am-calibration_dx")).to_be_focused()
+    assert page.locator("#am-calibration_dx").evaluate(
+        "n => n.matches(':focus-visible') && parseFloat(getComputedStyle(n).outlineWidth) >= 2"
+    )
+    assert page.locator("#modal .icon-button").evaluate(
+        "button => button.offsetHeight >= 44 && button.offsetWidth >= 44"
+    )
+    for width, height in ((1380, 960), (1280, 720), (1024, 768), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.locator("#modal").evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(ARTIFACTS / f"automine-{width}.png"))
+    page.locator("#mine-form summary").press("Enter")
+    expect(page.locator("#am-turn_step_deg")).to_be_visible()
+    assert page.locator("#modal").evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert page.locator("#mine-form").evaluate("""form =>
+        [...form.querySelectorAll('input:not([type=checkbox]),select,button,summary,.checkbox-field')]
+        .every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44)""")
+    page.keyboard.press("Escape")
+    expect(button).to_be_focused()
+    page.set_viewport_size({"width": 1380, "height": 960})
+    button.click()
+    page.locator("#am-dx_per_degree").fill("-2.45")
+    page.locator("#am-walk_mine_sec").fill("5.25")
+    page.locator("#am-walk_smelter_sec").fill("5.75")
+    page.locator("#am-calibration_dx").fill("-19")
+    page.locator("#mine-form summary").click()
+    advanced = {
+        "mine_turn_deg": 179,
+        "turn_step_deg": 12,
+        "zone_extra_sec": 1.2,
+        "match_threshold": 0.86,
+        "target_timeout_sec": 8,
+        "smelt_timeout_sec": 19,
+    }
+    for field, value in advanced.items():
+        page.locator(f"#am-{field}").fill(str(value))
+    page.locator('[name="save_debug_frames"]').check()
+    page.locator('[name="stop_on_prompt"]').uncheck()
+    page.locator("#am-hotkey_toggle").select_option("F10")
+    submit = page.locator('#mine-form [type="submit"]')
+    submit.click()
+    expect(page.locator("#modal-error")).to_contain_text("berbeda")
+    page.locator("#am-hotkey_toggle").select_option("F6")
+    page.locator("#am-hotkey_quit").select_option("F11")
+    submit.click()
+    expect(page.locator("#modal")).not_to_be_visible()
+    page.reload()
+    expect(page.locator("#runner-mode")).to_have_value("full")
+    expect(page.locator("#mine-guide")).to_contain_text("F6")
+    expect(page.locator("#mine-guide")).to_contain_text("F11")
+    page.locator("#runner-mode").select_option("calibrate")
+    expect(page.locator("#mine-guide")).to_contain_text("-19 DX")
+    calls = []
+    monkeypatch.setattr(controller.manager, "start", lambda *args: calls.append(args))
+
+    def click_action(button, action):
+        with page.expect_response(
+            lambda r: r.url.endswith("/api") and r.request.post_data_json["operation"] == action
+        ) as response:
+            button.click()
+        assert response.value.json()["ok"]
+
+    click_action(start, "start")
+    assert calls[-1][2] == "calibrate"
+    assert calls[-1][3]["automine"]["calibration_dx"] == -19
+    expect(page.locator("#runner-mode")).to_have_value("calibrate")
+    page.locator("#runner-mode").select_option("full")
+    expect(start).to_be_enabled()
+    expect(page.locator("#mine-guide")).to_contain_text("Saat teks ALT peleburan terlihat, tekan F6")
+    expect(page.locator("#mine-guide")).to_contain_text("F11 untuk keluar")
+    click_action(start, "start")
+    assert calls[-1][2] == "full"
+    preset = calls[-1][3]["automine"]
+    assert not preset["dry_run"] and preset["walk_mine_sec"] == 5.25
+    assert preset["walk_smelter_sec"] == 5.75 and preset["calibration_dx"] == -19
+    assert preset["dx_per_degree"] == -2.45
+    assert preset["save_debug_frames"] and not preset["stop_on_prompt"]
+    assert advanced.items() <= preset.items()
+    page.locator(".back-link").click()
+    for action in ("start", "restart"):
+        click_action(card.locator(f'[data-action="{action}"]'), action)
+        assert calls[-1][2] == "dry-run" and calls[-1][3]["automine"]["dry_run"]
+    assert len(calls) == 4
+    assert errors == []
+
+
+def test_automine_damaged_preset_stays_intact(ui, controller):
+    page, errors = ui
+    add_profile(page, "Mine Recovery")
+    profile_id = controller.profiles.load()["current_profile_id"]
+    path = controller.profiles.config_store(profile_id).path.with_name("automine.json")
+    path.write_text("{broken")
+    page.locator('[data-card="automine"] .runner-link').click()
+    page.locator("#runner-reload").click()
+    expect(page.locator("#mine-guide")).to_contain_text("automine.json")
+    expect(page.locator('[data-runner-action="start"]')).to_be_disabled()
+    page.locator('[data-details="automine"]').click()
+    expect(page.locator("#modal [role=alert]")).to_contain_text("Pulihkan")
+    expect(page.locator("#mine-form")).to_have_count(0)
+    page.get_by_role("button", name="Tutup", exact=True).click()
+    expect(page.locator("#modal")).not_to_be_visible()
+    assert path.read_text() == "{broken"
+    assert errors == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Capture Windows")
+def test_automine_dry_run_session_uses_fixed_controls(ui, controller):
+    page, errors = ui
+    add_profile(page, "Mine Dry Run")
+    data = controller.invoke("bootstrap")["data"]
+    data["config"]["target_process"] = "hub-verification-no-game.exe"
+    assert controller.invoke("save_config", {"config": data["config"]})["ok"]
+    card = page.locator('[data-card="automine"]')
+    card.locator(".runner-link").click()
+    expect(page.locator(".runner-config .info-list")).to_contain_text("Mine Dry Run")
+    expect(page.locator(".runner-identity")).not_to_contain_text("Buka Runner")
+    page.locator("#runner-mode").select_option("dry-run")
+    page.locator('[data-runner-action="start"]').click()
+    expect(page.locator("#runner-log")).to_contain_text("F8:", timeout=15000)
+    expect(page.locator("#runner-mode")).to_be_disabled()
+    expect(page.locator("#mine-guide")).to_contain_text("F10")
+    expect(page.locator('[data-details="automine"]')).to_be_disabled()
+    page.locator(".back-link").click()
+    expect(card.locator('[data-details="automine"]')).to_be_disabled()
+    card.locator(".runner-link").click()
+    page.locator('[data-runner-action="stop"]').click()
+    expect(page.locator("#runner-log")).to_contain_text("Cleanup selesai", timeout=15000)
+    expect(page.locator("#runner-mode")).to_be_enabled()
+    expect(page.locator("#runner-mode")).to_have_value("dry-run")
+    expect(page.locator('[data-details="automine"]')).to_be_enabled()
+    expect(page.locator(".runner-config dd").last).to_have_text("0")
+    assert errors == []
+
+
 def test_responsive_all_pages_and_keyboard(ui):
     page, errors = ui
     results = []
@@ -402,6 +575,7 @@ def test_responsive_all_pages_and_keyboard(ui):
             ("settings", "Settings / Build"),
             ("console", "Live Console"),
             ("runner/auto-fishing", "Auto Fishing"),
+            ("runner/automine", "Auto Mining"),
         ):
             page.goto(page.url.split("#")[0] + "#" + page_id)
             expect(page.locator("h1")).to_have_text(title)

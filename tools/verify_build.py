@@ -23,7 +23,19 @@ ALLOWED_WEB = frozenset(
         "LUCIDE-LICENSE.txt",
     }
 )
-ALLOWED_SCRIPTS = frozenset({"auto_fish.py", "standalone_template.py"})
+ALLOWED_SCRIPTS = frozenset({"auto_fish.py", "auto_mine.py", "standalone_template.py"})
+ALLOWED_AUTOMINE_ASSETS = frozenset(
+    {
+        "close.png",
+        "prompt_mine.png",
+        "prompt_smelt.png",
+        "radar.png",
+        "rock.png",
+        "scanner.png",
+        "smelter.png",
+        "success.png",
+    }
+)
 ALLOWED_AUTOFISH_ASSETS = frozenset(
     {
         "bait_cacing.png",
@@ -71,6 +83,9 @@ def bundled_path_violations(names: Iterable[str]) -> list[str]:
         elif name.startswith("assets/autofish/"):
             if name[len("assets/autofish/") :] not in ALLOWED_AUTOFISH_ASSETS:
                 violations.add(f"unexpected autofish asset bundled: {name}")
+        elif name.startswith("assets/automine/"):
+            if name[len("assets/automine/") :] not in ALLOWED_AUTOMINE_ASSETS:
+                violations.add(f"unexpected automine asset bundled: {name}")
     return sorted(violations)
 
 
@@ -89,6 +104,7 @@ def verify_bundle(exe: Path) -> None:
         *(f"web/{name}" for name in ALLOWED_WEB),
         *(f"scripts/{name}" for name in ALLOWED_SCRIPTS),
         *(f"assets/autofish/{name}" for name in ALLOWED_AUTOFISH_ASSETS),
+        *(f"assets/automine/{name}" for name in ALLOWED_AUTOMINE_ASSETS),
     }
     missing = sorted(required - set(entries))
     if missing:

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.7: Auto Mining di Runner dan perbaikan alur
+
+- Auto Mining tersedia di Runner dalam mode dry-run, kalibrasi kamera, dan otomatis.
+- Kalibrasi dan hotkey tersimpan per profil; F8 memulai atau menjeda sesi, F10 menghentikannya. Log sesi memuat pemeriksaan kamera, perjalanan, pemindaian, dan peleburan.
+- Launcher mencegah Auto Mining dan Auto Fishing memakai input game bersamaan.
+- Mini-game pemindai tidak lagi menunggu timeout 7 detik saat target tertutup hover hijau; kursor digeser agar target merah terbaca.
+- Prompt peleburan membaca kata "Tekan" di kiri dan dorongan W di zona merah dibatalkan bila prompt tidak terbaca, lalu menunggu frame segar.
+- Perjalanan ke peleburan memakai koreksi sudut bertahap dekat tembok; koreksi beacon dibatasi 45 px dan menunggu bacaan beacon segar.
+
 Versi v1.0.0 sampai v1.2.0 berstatus beta. Ketiganya dirilis untuk uji terbatas di laptop dan VMware, belum lolos verifikasi manual penuh, dan belum ditandatangani sertifikat code-signing. Hasil uji yang sudah diamati dicatat di [catatan verifikasi rilis](docs/RELEASE_VERIFICATION.md).
 
 ## v1.3.5: Perbaikan layar kosong setelah F10 dan Alt+Tab

@@ -13,6 +13,7 @@ from autofish.paths import config_path
 from launcher.paths import data_dir, resource_dir
 from tools.verify_build import (
     ALLOWED_AUTOFISH_ASSETS,
+    ALLOWED_AUTOMINE_ASSETS,
     ALLOWED_DATA,
     ALLOWED_SCRIPTS,
     ALLOWED_WEB,
@@ -172,6 +173,11 @@ def test_build_spec_bundles_only_allowlisted_files():
     assert set(constants["WEB_FILES"]) == ALLOWED_WEB
     assert set(constants["SCRIPT_FILES"]) == ALLOWED_SCRIPTS
     assert set(constants["AUTOFISH_ASSETS"]) == ALLOWED_AUTOFISH_ASSETS
+    assert set(constants["AUTOMINE_ASSETS"]) == ALLOWED_AUTOMINE_ASSETS
+    assert "auto_mine.py" in ALLOWED_SCRIPTS and '"automine.hub"' in spec_text
+    assert len(ALLOWED_AUTOMINE_ASSETS) == 8 and "radar.png" in ALLOWED_AUTOMINE_ASSETS
+    for name in ALLOWED_AUTOMINE_ASSETS:
+        assert (resource_dir() / "assets" / "automine" / name).is_file()
     assert not re.search(
         r"str\(root\s*/\s*[\"'](?:data|web|scripts|assets)[\"']\)\s*,", spec_text
     )
@@ -183,6 +189,7 @@ def test_bundle_policy_accepts_allowlist_and_rejects_runtime_files():
         *(f"web/{name}" for name in ALLOWED_WEB),
         *(f"scripts/{name}" for name in ALLOWED_SCRIPTS),
         *(f"assets/autofish/{name}" for name in ALLOWED_AUTOFISH_ASSETS),
+        *(f"assets/automine/{name}" for name in ALLOWED_AUTOMINE_ASSETS),
     ]
     assert bundled_path_violations(allowed) == []
     rejected = (
@@ -195,6 +202,7 @@ def test_bundle_policy_accepts_allowlist_and_rejects_runtime_files():
         "web/secret.html",
         "scripts/personal.py",
         "assets/autofish/custom.png",
+        "assets/automine/custom.png",
         "profiles/0123456789abcdef0123456789abcdef/config.json",
         "debug/autofish/crop.png",
         "artifacts/ui/report.json",
