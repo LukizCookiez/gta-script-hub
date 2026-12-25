@@ -16,6 +16,7 @@ from . import geometry, winput
 from .calibration import find_profile, point_from_profile
 from .config import DEFAULT_CONFIG as DEFAULT_CONFIG
 from .vision import (
+    detect_inventory_layout,
     match_variants,
     read_prompt_key,
     read_template,
@@ -493,6 +494,24 @@ class Bot:
         return self._match(gray, "title", self.var["inv_title"],
                            self.var_ref["inv_title"])
 
+    def _inventory_visible(self, gray: np.ndarray) -> bool:
+        # Judul lama memuat nama pemain. Untuk karakter lain, cocokkan
+        # label Gunakan di samping grid, termasuk setelah umpan disorot.
+        self.last_layout = None
+        if self._match_title(gray) is not None:
+            return True
+        layout = detect_inventory_layout(gray)
+        if layout is None or layout.grid is None:
+            return False
+        use = self._match(gray, "use", self.var["use"], self.var_ref["use"])
+        if use is None:
+            return False
+        _, top, right, bottom = layout.grid
+        if use["x"] < right or not top <= use["y"] < bottom:
+            return False
+        self.last_layout = layout
+        return True
+
     def _match_bar(self, gray):
         """Return 'mem', 'bite', atau None."""
         best = None
@@ -745,7 +764,7 @@ class Bot:
     def _opening_step(self, now: float, gray: np.ndarray):
         # panel bisa terbuka terlambat (mis. game lambat) -> jangan kirim ulang
         # rangkaian chat ke panel yang sudah terbuka
-        if self._match_title(gray) is not None:
+        if self._inventory_visible(gray):
             self._enter_inventory(now)
             return
         # fase tunggu panel (setelah Enter)
@@ -784,15 +803,6 @@ class Bot:
 
     # ---- inventaris ----------------------------------------------------
     def _locate_bait(self, gray: np.ndarray):
-        point = point_from_profile(self.profile_entry, "bait", self.W, self.H)
-        if point is not None:
-            self.last_bait_point = point
-            return point[0], point[1], 0.82
-        if self.last_layout is not None and len(self.last_layout.cells) > 1:
-            x, y, w, h = self.last_layout.cells[1]
-            point = (x + w / 2.0, y + h / 2.0)
-            self.last_bait_point = point
-            return point[0], point[1], 0.82
         m = self._match(gray, "bait", self.var["bait"], self.var_ref["bait"])
         if m is not None:
             base_h, base_w = self.base["bait"].shape[:2]
@@ -802,14 +812,21 @@ class Bot:
             y = m["y"] + BAIT_DY * fy
             self.last_bait_point = (x, y)
             return x, y, m["score"]
+        point = point_from_profile(self.profile_entry, "bait", self.W, self.H)
+        if point is not None:
+            self.last_bait_point = point
+            return point[0], point[1], 0.82
         cell = self.cfg.get("bait_cell") or FALLBACK_BAIT
         point = (cell[0] * self.W, cell[1] * self.H)
         self.last_bait_point = point
-        self.log("Label %s tidak dikenali (skor rendah) - pakai koordinat cadangan" %
-                 self.cfg.get("bait_label", "Cacing"))
         return point[0], point[1], 0.0
 
     def _locate_use(self, gray: np.ndarray):
+        m = self._match(gray, "use", self.var["use"], self.var_ref["use"])
+        if m is not None:
+            point = (m["x"] + m["w"] / 2.0, m["y"] + m["h"] / 2.0)
+            self.last_use_point = point
+            return point[0], point[1], m["score"]
         point = point_from_profile(self.profile_entry, "use", self.W, self.H)
         if point is not None:
             self.last_use_point = point
@@ -819,11 +836,6 @@ class Bot:
             point = (x + w / 2.0, y + h / 2.0)
             self.last_use_point = point
             return point[0], point[1], 0.82
-        m = self._match(gray, "use", self.var["use"], self.var_ref["use"])
-        if m is not None:
-            point = (m["x"] + m["w"] / 2.0, m["y"] + m["h"] / 2.0)
-            self.last_use_point = point
-            return point[0], point[1], m["score"]
         b = self.cfg.get("use_button") or FALLBACK_USE
         point = (b[0] * self.W, b[1] * self.H)
         self.last_use_point = point
@@ -833,11 +845,16 @@ class Bot:
     def _inventory_step(self, now: float, gray: np.ndarray, frame=None):
         if self.inv_step == "BAIT":
             x, y, sc = self._locate_bait(gray)
-            if sc <= 0.0 and now - self.inv_step_time < self.inv_ready_timeout:
-                if not self.inv_ready_logged:
-                    self.log("Inventaris terbuka, menunggu label Cacing terbaca...")
-                    self.inv_ready_logged = True
-                return
+            if sc <= 0.0:
+                if now - self.inv_step_time < self.inv_ready_timeout:
+                    if not self.inv_ready_logged:
+                        self.log("Inventaris terbuka, menunggu label Cacing terbaca...")
+                        self.inv_ready_logged = True
+                    return
+                if self.last_layout is not None and not self.cfg.get("bait_cell"):
+                    self._fail_cycle(now, "label Cacing tidak ditemukan di inventaris")
+                    return
+                self.log("Label Cacing tidak dikenali - pakai koordinat cadangan")
             self.act.click(x, y)
             self.inv_bait_point = (x, y)
             self.inv_use_clicked = False
@@ -963,7 +980,7 @@ class Bot:
 
         # 3) fase inventaris
         if phase == self.INVENTORY:
-            if self._match_title(gray) is not None:
+            if self._inventory_visible(gray):
                 self.inv_title_seen = now
                 self._inventory_step(now, gray, frame)
                 return

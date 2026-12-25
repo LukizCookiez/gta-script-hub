@@ -1066,8 +1066,8 @@ class ScreenSource:
     def grab_frame(self, rect) -> np.ndarray:
         ox, oy, w, h = rect
         shot = self.sct.grab({"left": ox, "top": oy, "width": w, "height": h})
-        arr = np.frombuffer(shot.bgra, dtype=np.uint8).reshape(h, w, 4)
-        return np.ascontiguousarray(arr[:, :, 2::-1])
+        # MSS menyediakan buffer langsung; shot.bgra menyalin seluruh frame.
+        return cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
 
     def close(self):
         self.sct.close()
