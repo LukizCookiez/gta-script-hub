@@ -1,7 +1,27 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+
+
+def test_screen_capture_converts_raw_bgra_without_intermediate_bytes(monkeypatch):
+    import mss
+    from mss.screenshot import ScreenShot
+    from autofish.vision import ScreenSource
+
+    class RawShot(ScreenShot):
+        @property
+        def bgra(self):
+            raise MemoryError("extra full-frame copy")
+
+    shot = RawShot.from_size(bytearray([1, 2, 3, 0, 4, 5, 6, 255]), 2, 1)
+    monkeypatch.setattr(mss, "MSS", lambda: SimpleNamespace(grab=lambda rect: shot))
+    frame = ScreenSource().grab_frame((0, 0, 2, 1))
+    shot.raw[0] = 100
+    assert frame.flags.c_contiguous
+    assert frame.tolist() == [[[3, 2, 1], [6, 5, 4]]]
 
 
 def test_templates_unicode_path_and_matching_coordinates(tmp_path, monkeypatch):

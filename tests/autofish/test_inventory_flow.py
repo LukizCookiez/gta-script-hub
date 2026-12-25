@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+import cv2
 import numpy as np
+import pytest
 
 from autofish.bot import Bot
 from autofish.config import DEFAULT_CONFIG
+from autofish.vision import read_template
 
 W, H = 1024, 768
 
@@ -49,6 +52,70 @@ def patch_inventory(monkeypatch, bot, title=True):
     )
     monkeypatch.setattr(bot, "_locate_bait", lambda gray: (547.0, 392.0, 0.91))
     monkeypatch.setattr(bot, "_locate_use", lambda gray: (1120.0, 534.0, 0.93))
+
+
+def player_inventory(*, grid=True, use=True, bait=True):
+    """Panel 1920x1080 tanpa nama akun, Cacing di slot pertama."""
+    gray = np.full((1080, 1920), 100, dtype=np.uint8)
+    if grid:
+        for y in range(331, 831, 125):
+            for x in range(375, 960, 117):
+                gray[y:y + 115, x:x + 111] = 255
+    for y in range(459, 679, 55):
+        gray[y:y + 48, 1002:1239] = 20
+    if bait:
+        label = read_template("bait_cacing")
+        gray[337:337 + label.shape[0], 380:380 + label.shape[1]] = label
+    if use:
+        label = read_template("inv_gunakan")
+        gray[524:524 + label.shape[0], 1048:1048 + label.shape[1]] = label
+    return gray
+
+
+@pytest.mark.parametrize("width,height", [(1920, 1080), (1400, 1050), (1024, 768)])
+def test_other_player_inventory_uses_visible_bait_then_action(width, height):
+    bot, rec = make_bot()
+    panel = cv2.resize(player_inventory(), (width, height), interpolation=cv2.INTER_AREA)
+    bot.set_phase(bot.OPENING, 0.0)
+    bot.open_wait = True
+    step(bot, 1.9, panel)
+    assert bot.phase == bot.INVENTORY
+    assert bot.attempts == 0
+    step(bot, 2.0, panel)
+    assert len(rec.clicks) == 1
+    x, y, _ = rec.clicks[0]
+    assert 375 < x * 1920 / width < 486 and 331 < y * 1080 / height < 446
+    step(bot, 2.4, panel)
+    assert len(rec.clicks) == 2
+    x, y, _ = rec.clicks[1]
+    assert 1002 < x * 1920 / width < 1239 and 514 < y * 1080 / height < 562
+    step(bot, 2.6, np.zeros_like(panel))
+    assert bot.phase == bot.PENDING
+    assert rec.keys == []
+
+
+@pytest.mark.parametrize("missing", ["grid", "use"])
+def test_partial_panel_without_title_does_not_trigger_clicks(missing):
+    bot, rec = make_bot()
+    bot.set_phase(bot.OPENING, 0.0)
+    bot.open_wait = True
+    panel = player_inventory(**{missing: False})
+    for t in (0.1, 0.2, 0.6):
+        step(bot, t, panel)
+    assert bot.phase == bot.OPENING
+    assert rec.clicks == []
+
+
+def test_missing_bait_does_not_consume_unrelated_second_slot():
+    bot, rec = make_bot(inv_ready_timeout_ms=1000)
+    bot.set_phase(bot.OPENING, 0.0)
+    panel = player_inventory(bait=False)
+    for t in (0.1, 0.2, 1.2):
+        step(bot, t, panel)
+    assert rec.keys == []
+    assert rec.clicks == []
+    assert bot.cycle_failures == 1
+    assert "Cacing" in bot.last_failure
 
 
 def test_open_sequence_uses_chat_command_and_macro_delays(monkeypatch):
