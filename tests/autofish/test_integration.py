@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -127,6 +128,31 @@ def test_adapter_passes_config_modes_stop_and_exit_code(tmp_path):
     assert (
         run(config, stop, "full", runners={"full": failure}, log=messages.append) == 1
     )
+
+
+def test_full_worker_reports_inventory_failure_to_hub(tmp_path, monkeypatch, capsys):
+    from autofish import engine, hub
+
+    snapshot = tmp_path / "config.json"
+    snapshot.write_text(json.dumps(DEFAULT_CONFIG))
+    stop = tmp_path / "stop"
+    monkeypatch.setattr(sys, "argv", [
+        "auto_fish.py", "--config", str(snapshot), "--stop-file", str(stop), "--mode", "full",
+    ])
+
+    def failed_fishing(cfg, *, stop_event, log):
+        assert cfg["bait_label"] == "Cacing"
+        assert stop_event.path == stop
+        reason = "label Cacing tidak ditemukan di inventaris"
+        log(f"Gagal (1x): {reason}")
+        return SimpleNamespace(ok=False, cancelled=False, reason=reason)
+
+    monkeypatch.setattr(engine, "run_fishing", failed_fishing)
+    assert hub.main() == 1
+    output = capsys.readouterr().out
+    assert "[WARN] Gagal (1x): label Cacing" in output
+    assert "[ERROR] Auto Fishing selesai: label Cacing" in output
+    assert "Cleanup selesai" in output
 
 
 def test_adapter_uses_strict_config_and_does_not_mutate_snapshot(tmp_path):

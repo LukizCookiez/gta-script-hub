@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
+from autofish import winput
 from autofish.bot import Bot
 from autofish.config import DEFAULT_CONFIG
 from autofish.vision import read_template
@@ -106,16 +107,45 @@ def test_partial_panel_without_title_does_not_trigger_clicks(missing):
     assert rec.clicks == []
 
 
-def test_missing_bait_does_not_consume_unrelated_second_slot():
+@pytest.mark.parametrize("known_title", [False, True])
+def test_missing_bait_does_not_consume_unrelated_second_slot(known_title):
     bot, rec = make_bot(inv_ready_timeout_ms=1000)
     bot.set_phase(bot.OPENING, 0.0)
     panel = player_inventory(bait=False)
+    if known_title:
+        title = read_template("inv_title")
+        panel[275:275 + title.shape[0], 375:375 + title.shape[1]] = title
     for t in (0.1, 0.2, 1.2):
         step(bot, t, panel)
     assert rec.keys == []
     assert rec.clicks == []
     assert bot.cycle_failures == 1
     assert "Cacing" in bot.last_failure
+
+
+def test_inventory_clicks_land_on_visible_items_on_left_monitor(monkeypatch):
+    events = []
+    metrics = {
+        winput.SM_XVIRTUALSCREEN: -1920, winput.SM_YVIRTUALSCREEN: 0,
+        winput.SM_CXVIRTUALSCREEN: 3840, winput.SM_CYVIRTUALSCREEN: 1080,
+    }
+    monkeypatch.setattr(winput.user32, "GetSystemMetrics", metrics.__getitem__)
+    monkeypatch.setattr(winput, "_send_input", events.append)
+    monkeypatch.setattr(winput.time, "sleep", lambda _: None)
+    bot = Bot(dict(DEFAULT_CONFIG), quiet=True)
+    bot.client_origin = (-1920, 0)
+    bot.set_phase(bot.OPENING, 0.0)
+    panel = player_inventory()
+    for t in (0.1, 0.2, 0.6):
+        step(bot, t, panel)
+
+    move = winput.MOUSEEVENTF_MOVE | winput.MOUSEEVENTF_ABSOLUTE | winput.MOUSEEVENTF_VIRTUALDESK
+    assert [event.mi.dwFlags for event in events] == [
+        move, winput.MOUSEEVENTF_LEFTDOWN, winput.MOUSEEVENTF_LEFTUP,
+    ] * 2
+    for event, (x, y) in zip(events[::3], [(430, 392), (1119, 534)]):
+        assert event.mi.dx * 3839 / 65535 == pytest.approx(x, abs=2)
+        assert event.mi.dy * 1079 / 65535 == pytest.approx(y, abs=2)
 
 
 def test_open_sequence_uses_chat_command_and_macro_delays(monkeypatch):
