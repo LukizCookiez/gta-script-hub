@@ -86,18 +86,43 @@ def test_missing_template_fails_closed(tmp_path):
         Vision(Settings(template_dir=tmp_path))
 
 
-def test_target_and_close_require_scanner(vision):
+def test_verified_close_button_recovers_scanner_when_title_score_is_low(vision):
     frame = empty()
     paste(frame, "close", 1199, 293)
     cv2.ellipse(frame, (1153, 680), (29, 23), 0, 0, 360, (0, 0, 185), -1)
-    obs = vision.read(frame)
-    assert obs.close is None and obs.target is None
-    paste(frame, "scanner", 801, 304)
-    obs = vision.read(frame)
+    obs = vision.read(frame, "MINIGAME_LOOP")
+    assert obs.scores["scanner"] < vision.cfg.match_threshold
     assert obs.scanner and not obs.smelter
     assert obs.close == pytest.approx((1230, 315), abs=1)
     assert obs.target == pytest.approx((1153, 680), abs=1)
+
+
+def test_target_and_close_require_scanner_or_verified_close(vision):
+    frame = empty()
+    cv2.ellipse(frame, (1153, 680), (29, 23), 0, 0, 360, (0, 0, 185), -1)
+    obs = vision.read(frame)
+    assert not obs.scanner and obs.close is None and obs.target is None
+    paste(frame, "scanner", 801, 304)
+    obs = vision.read(frame)
+    assert obs.scanner and not obs.smelter
+    assert obs.close is None
+    assert obs.target == pytest.approx((1153, 680), abs=1)
+    paste(frame, "close", 1199, 293)
+    obs = vision.read(frame)
+    assert obs.close == pytest.approx((1230, 315), abs=1)
     assert obs.beacon is None
+
+
+def test_close_button_without_red_fill_does_not_enable_scanner(vision):
+    frame = empty()
+    path = Settings().template_dir / "close.png"
+    image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    gray = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    frame[293 : 293 + gray.shape[0], 1199 : 1199 + gray.shape[1]] = gray
+    cv2.ellipse(frame, (1153, 680), (29, 23), 0, 0, 360, (0, 0, 185), -1)
+    obs = vision.read(frame, "MINIGAME_LOOP")
+    assert obs.scores["close"] >= vision.cfg.match_threshold
+    assert not obs.scanner and obs.close is None and obs.target is None
 
 
 def test_scanner_matches_live_translucent_panel(vision):
@@ -308,15 +333,22 @@ def test_notice_requires_the_whole_phrase_in_the_notification_area(vision):
     assert not vision.read(frame, "MINIGAME_LOOP").no_rock
 
 
-def test_smelt_busy_toast_detection_uses_top_right_phrase(vision):
-    from automine.vision import _BUSY
+def test_smelt_busy_toast_detection_uses_top_left_chat_phrase(vision):
+    from automine.vision import _BUSY, _NOTICE
 
     frame = empty()
     patch = _BUSY[:, :, None] * 255
-    frame[33:45, 1126:1324] = patch
+    # Chat box sits at the upper left, after the [ERROR] prefix.
+    frame[55:67, 120:318] = patch
     obs = vision.read(frame, "START_SMELTING")
     assert obs.smelt_busy
     assert obs.scores["smelt_busy"] > 0.9
     clear = vision.read(empty(), "START_SMELTING")
     assert not clear.smelt_busy
     assert clear.scores["smelt_busy"] < 0.5
+    other = empty()
+    other[55:65, 120:332] = _NOTICE[:, :, None] * 235
+    assert not vision.read(other, "START_SMELTING").smelt_busy
+    outside = empty()
+    outside[33:45, 1126:1324] = patch
+    assert not vision.read(outside, "START_SMELTING").smelt_busy

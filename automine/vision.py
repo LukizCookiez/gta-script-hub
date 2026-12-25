@@ -273,7 +273,7 @@ _BUSY = np.unpackbits(
 
 def _smelt_busy_score(frame: np.ndarray) -> float:
     h, w = frame.shape[:2]
-    roi = frame[: round(h * 0.18), w // 2 : round(w * 0.8)]
+    roi = frame[: round(h * 0.30), : round(w * 0.50)]
     if roi.shape[0] < _BUSY.shape[0] or roi.shape[1] < _BUSY.shape[1]:
         return 0.0
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
@@ -424,8 +424,6 @@ class Vision:
                     "CONFIRM_ROCK",
                 ):
                     continue
-            if name == "close" and not obs.scanner:
-                continue
             x0, y0 = round(w * left), round(h * top)
             crop = frame[y0 : round(h * bottom), x0 : round(w * right)]
             template = self.templates[name]
@@ -453,6 +451,10 @@ class Vision:
                 button = _red(crop[y : y + th, x : x + tw])
                 if cv2.countNonZero(button) > button.size * 0.45:
                     obs.close = (x0 + x + tw // 2, y0 + y + th // 2)
+                    # The title can dip under threshold on live translucent
+                    # panels; a verified red X button still proves the scanner
+                    # is open and prevents ALT-reopening it in place.
+                    obs.scanner = True
             elif name == "success":
                 rows = np.flatnonzero(scores.max(axis=1) >= self.cfg.match_threshold)
                 obs.chat_lines = 1 + int(np.count_nonzero(np.diff(rows) > th / 2))

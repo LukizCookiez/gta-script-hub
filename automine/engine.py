@@ -10,6 +10,13 @@ from .vision import Observation, Point, Radar, movement
 
 ZONE_ENTRY_RED = 0.48
 ZONE_RESIDUAL_RED = 0.14
+SMELT_TARGET = (0.25, -0.18)
+SMELT_RADIUS = 0.45
+SMELT_MAX_Y = 0.30
+SMELT_WINDOW_X = (-0.10, 0.85)
+SMELT_STOP_SETTLE_SEC = 0.35
+SMELT_TAP_SEC = 0.12
+SMELT_TAP_DISTANCE = 1.8
 
 
 class Halt(RuntimeError):
@@ -26,6 +33,10 @@ class Action:
     click: Point | None = None
     dy: int = 0
     alt_hold_sec: float | None = None
+    # When set with walk=True, tap W for this long and release it before the
+    # next vision tick. Used near the smelter so a full tick of walking does
+    # not coast past the interaction point.
+    walk_hold_sec: float | None = None
     park_cursor: bool = False
     # Move the cursor away without clicking (hover hides the next red target).
     park: bool = False
@@ -46,6 +57,7 @@ class Engine:
         self.hidden_since: float | None = None
         self.last_click: Point | None = None
         self.probe_heading: float | None = None
+        self.start_probe = False
         self.empty_confirmed = False
         self.zone_at: float | None = None
         self.last_steer_at = -1.0
@@ -69,6 +81,12 @@ class Engine:
         self.nudge_settle = False
         self.hover_park_at = -float("inf")
         self.beacon_last: float | None = None
+        self.smelt_busy_wait = False
+        self.smelt_progress_at = 0.0
+        self.smelt_progress_radar: Radar | None = None
+        self.smelt_pulse_walk = False
+        self.smelt_stop_at: float | None = None
+        self.smelt_prompt_wait_at: float | None = None
 
     def _enter(self, state: str) -> None:
         self.state = state
@@ -76,6 +94,8 @@ class Engine:
         self.log(f"[INFO] t={self.now:.2f} state={state}")
         if state == "WAIT_SMELTING":
             self._reset_smelt_retry("masuk WAIT_SMELTING")
+        elif state == "TURN_TO_MINE":
+            self.smelt_busy_wait = False
 
     def _panel_scores(self, obs: Observation) -> str:
         return (
@@ -126,6 +146,17 @@ class Engine:
     @staticmethod
     def _near_wall(radar: Radar | None) -> bool:
         return bool(radar and -1 <= radar.x <= 1.5 and abs(radar.y) <= 1.5)
+
+    @staticmethod
+    def _smelt_at_target(radar: Radar | None) -> bool:
+        return bool(
+            radar
+            and radar.y <= SMELT_MAX_Y
+            and dist((radar.x, radar.y), SMELT_TARGET) <= SMELT_RADIUS
+        )
+
+    def _near_smelter_zone(self, radar: Radar | None) -> bool:
+        return self.past_corner or self._near_wall(radar)
 
     def _smelt(self, obs: Observation) -> Action:
         if self.guided and self.cfg.stop_on_prompt and not obs.prompt_smelt:
@@ -183,10 +214,17 @@ class Engine:
             stuck = abs(change) < min(2, self.cfg.turn_step_deg / 2)
         else:
             stuck = diff < self.cfg.movement_threshold
-        still_carrying = not self.empty_confirmed and (
-            obs.rock or obs.red_fraction >= ZONE_RESIDUAL_RED
+        still_carrying = (
+            not self.empty_confirmed
+            and not self.smelt_busy_wait
+            and (obs.rock or obs.red_fraction >= ZONE_RESIDUAL_RED)
         )
-        if not still_carrying and stuck and elapsed < self.cfg.probe_wait_sec:
+        if (
+            not still_carrying
+            and not self.smelt_busy_wait
+            and stuck
+            and elapsed < self.cfg.probe_wait_sec
+        ):
             return Action()
         self.log(
             f"[INFO] t={self.now:.2f} VERIFY_UNSTUCK diff={diff:.2f} batu={obs.rock} "
@@ -203,7 +241,8 @@ class Engine:
         if still_carrying or stuck:
             self._retry("Batu masih ada atau gerakan tidak terdeteksi")
             return self._smelt(obs)
-        if self.carrying:
+        completed = self.carrying
+        if completed:
             self.cycles += 1
             self.log(f"[OK] Siklus {self.cycles} selesai.")
         self.carrying = False
@@ -214,7 +253,12 @@ class Engine:
         self.probe_dx = 0
         self.guided |= self.probe_heading is not None or obs.radar is not None
         self.lost_at = None
-        self._enter("TURN_TO_MINE")
+        if completed:
+            # Step back from the smelter first so a crowd at the wall does not
+            # block the turn and the first leg toward the mine.
+            self._enter("BACK_UP_SMELTER")
+        else:
+            self._enter("TURN_TO_MINE")
         return Action()
 
     def _start_walk(self, obs: Observation, mine: bool) -> Action:
@@ -229,8 +273,13 @@ class Engine:
         self.past_corner = False
         self.midpoint_at = None
         self.arrived_at = None
+        self.smelt_progress_at = self.now
+        self.smelt_progress_radar = obs.radar
         if not mine:
+            self.smelt_busy_wait = False
             self.smelt_alt_at = self.now + self.cfg.smelt_alt_spam_start_delay_sec
+            self.smelt_pulse_walk = False
+            self.smelt_stop_at = None
         self.guided = self.guided or obs.radar is not None
         return Action(walk=True)
 
@@ -279,10 +328,17 @@ class Engine:
         else:
             # The beacon is behind the wall's corner. Approach its west side first.
             self.past_corner |= y >= -2.7
-            if self.past_corner:
-                desired = 90.0 if y > -1 else 122.0
-            else:
+            if not self.past_corner:
                 desired = 180 - degrees(atan2(-2.9 - x, -2.3 - y))
+            elif y >= -0.8:
+                # The old fixed heading 90 let the character drift sideways
+                # (y > 0.3) past the smelter's interaction point. Home on the
+                # calibrated spot instead so the prompt appears in range.
+                desired = degrees(
+                    atan2(SMELT_TARGET[0] - x, y - SMELT_TARGET[1])
+                )
+            else:
+                desired = 90.0 if y > -1 else 122.0
         return Action(walk=True, dx=self._steer(radar, desired), dy=dy)
 
     def _turn_to_smelter(self, obs: Observation, elapsed: float) -> Action:
@@ -336,7 +392,7 @@ class Engine:
                 and self.zone_at is not None
                 and self.now - self.zone_at <= 3
             )
-            arrived = self.past_corner and radar.x >= -0.4
+            arrived = self._smelt_at_target(radar)
         if self.arrived_at is None:
             if not arrived and not (expired and near):
                 return None
@@ -361,15 +417,67 @@ class Engine:
         desired = max(-10.0, min(45.0, radar.heading - 45.0))
         return Action(dx=self._steer(radar, desired, max_dx=45))
 
+    def _smelt_endgame(self, obs: Observation, radar: Radar) -> Action | None:
+        """Approach the last spot in short W taps, then ALT while stationary."""
+        if radar.y < -0.8:
+            return None
+        distance = dist((radar.x, radar.y), SMELT_TARGET)
+        in_window = (
+            SMELT_WINDOW_X[0] <= radar.x <= SMELT_WINDOW_X[1]
+            and radar.y <= SMELT_MAX_Y
+        )
+        at_target = self._smelt_at_target(radar)
+        if in_window and obs.prompt_smelt:
+            self.smelt_prompt_wait_at = None
+            if self.smelt_stop_at is None:
+                self.smelt_stop_at = self.now
+                self.log(
+                    f"[INFO] SMELT_ENDGAME berhenti di radar={radar}; "
+                    f"tunggu {SMELT_STOP_SETTLE_SEC:.2f}s sebelum ALT."
+                )
+                return Action()
+            if self.now - self.smelt_stop_at >= SMELT_STOP_SETTLE_SEC:
+                if at_target:
+                    self.smelt_stop_at = None
+                    return self._interact(obs, False)
+                self.log(
+                    f"[INFO] SMELT_ENDGAME sudah diam tapi di luar target radar={radar}; "
+                    "lanjut koreksi posisi."
+                )
+                self.smelt_stop_at = None
+            else:
+                return Action()
+        else:
+            self.smelt_stop_at = None
+        if at_target and not obs.prompt_smelt:
+            if self.smelt_prompt_wait_at is None:
+                self.smelt_prompt_wait_at = self.now
+                return Action()
+            if self.now - self.smelt_prompt_wait_at < 0.8:
+                return Action()
+            self.smelt_prompt_wait_at = None
+            # At the calibrated target with the prompt unreadable, keep the
+            # configured probe/abort behavior instead of tapping forever.
+            return self._interact(obs, False)
+        else:
+            self.smelt_prompt_wait_at = None
+        desired = degrees(atan2(SMELT_TARGET[0] - radar.x, radar.y - SMELT_TARGET[1]))
+        dx = self._steer(radar, desired)
+        if distance > SMELT_TAP_DISTANCE:
+            return Action(walk=True, dx=dx)
+        return Action(dx=dx, walk_hold_sec=SMELT_TAP_SEC)
+
     def _walk(self, obs: Observation, elapsed: float, mine: bool) -> Action:
         duration = self.cfg.walk_mine_sec if mine else self.cfg.walk_smelter_sec
         prompt = obs.prompt_mine if mine else obs.prompt_smelt
         radar = obs.radar
-        at_wall = radar is None or radar.x >= -0.4
-        if self.cfg.stop_on_prompt and prompt and (mine or at_wall):
+        if self.cfg.stop_on_prompt and prompt and (
+            mine or not self.guided or radar is None
+        ):
             return self._interact(obs, mine)
-        if not mine and obs.smelter:
+        if not mine and (obs.smelter or obs.smelt_busy):
             if obs.smelt_busy:
+                self.smelt_busy_wait = True
                 self.log("[INFO] Toast 'Peleburan masih berjalan.' terdeteksi.")
             self.hidden_since = None
             self.log(f"[INFO] WALK_TO_SMELTER panel aktif; {self._panel_scores(obs)}; lepas W dan hentikan ALT.")
@@ -391,30 +499,54 @@ class Engine:
         expired = elapsed >= min(duration, self.cfg.max_walk_sec)
         if self.guided and self.cfg.stop_on_prompt and obs.radar:
             radar = obs.radar
-            progress = -radar.y if mine else radar.y + 17
-            # Allow a short delay near the next waypoint or after clearing the
-            # crowded exit, without resetting the route deadline.
-            if (
-                self.midpoint_at is None
-                and progress >= 8.5
-                and elapsed < duration + 1.5
-            ):
-                self.midpoint_at = self.now
-                self.log(f"[INFO] {self.state} titik tengah setelah {elapsed:.2f}s.")
-            if self.midpoint_at is not None:
-                leg = self.now - self.midpoint_at
-                progress -= 8.5
-            cleared_exit = (
-                mine
-                and self.midpoint_at is None
-                and self.past_corner
-                and self.recover_until > self.entered
-            )
-            grace = 1.5 if progress >= 5.5 or cleared_exit else 0
-            expired = elapsed >= self.cfg.max_walk_sec or leg >= duration + grace
-            arrival = self._arrival(obs, radar, mine, expired)
-            if arrival is not None:
-                return arrival
+            if not mine:
+                if (
+                    self.smelt_progress_radar is None
+                    or dist(
+                        (self.smelt_progress_radar.x, self.smelt_progress_radar.y),
+                        (radar.x, radar.y),
+                    )
+                    >= 0.45
+                ):
+                    self.smelt_progress_radar = radar
+                    self.smelt_progress_at = self.now
+                endgame = self._smelt_endgame(obs, radar)
+                if endgame is not None:
+                    return endgame
+                arrival = self._arrival(obs, radar, False, False)
+                if arrival is not None:
+                    return arrival
+                stuck_for = self.now - self.smelt_progress_at
+                if stuck_for >= self.cfg.max_walk_sec:
+                    raise Halt(
+                        f"{self.state}: batas jalan aman {self.cfg.max_walk_sec:.2f}s; "
+                        f"radar macet {stuck_for:.2f}s di {radar}."
+                    )
+                return self._smelt_walk_action(obs)
+            else:
+                progress = -radar.y
+                # Allow a short delay near the next waypoint or after clearing the
+                # crowded exit, without resetting the route deadline.
+                if (
+                    self.midpoint_at is None
+                    and progress >= 8.5
+                    and elapsed < duration + 1.5
+                ):
+                    self.midpoint_at = self.now
+                    self.log(f"[INFO] {self.state} titik tengah setelah {elapsed:.2f}s.")
+                if self.midpoint_at is not None:
+                    leg = self.now - self.midpoint_at
+                    progress -= 8.5
+                cleared_exit = (
+                    self.midpoint_at is None
+                    and self.past_corner
+                    and self.recover_until > self.entered
+                )
+                grace = 1.5 if progress >= 5.5 or cleared_exit else 0
+                expired = elapsed >= self.cfg.max_walk_sec or leg >= duration + grace
+                arrival = self._arrival(obs, radar, mine, expired)
+                if arrival is not None:
+                    return arrival
         elif self.zone_at is not None:
             expired |= self.now - self.zone_at >= self.cfg.zone_extra_sec
         if expired:
@@ -429,24 +561,25 @@ class Engine:
                 )
             return self._interact(obs, mine)
         if not mine:
-            action = self._continue_walk(obs, False)
-            prompt_not_ready = bool(
-                obs.prompt_smelt and obs.radar and obs.radar.x < -0.4
-            )
-            if self.now >= self.smelt_alt_at and not prompt_not_ready:
-                self.smelt_alt_at = self.now + self.cfg.smelt_alt_spam_interval_sec
-                self.log(
-                    f"[INFO] WALK_TO_SMELTER tap ALT hold={self.cfg.alt_hold_sec:.2f}s beacon={obs.beacon} merah={obs.red_fraction:.3f}"
-                )
-                return Action(
-                    walk=action.walk,
-                    dx=action.dx,
-                    dy=action.dy,
-                    alt=True,
-                    alt_hold_sec=self.cfg.alt_hold_sec,
-                )
-            return action
+            return self._smelt_walk_action(obs)
         return self._continue_walk(obs, mine)
+
+    def _smelt_walk_action(self, obs: Observation) -> Action:
+        action = self._continue_walk(obs, False)
+        near_smelt = obs.radar is not None and obs.radar.y >= -2.7
+        if self.now >= self.smelt_alt_at and not near_smelt:
+            self.smelt_alt_at = self.now + self.cfg.smelt_alt_spam_interval_sec
+            self.log(
+                f"[INFO] WALK_TO_SMELTER tap ALT hold={self.cfg.alt_hold_sec:.2f}s beacon={obs.beacon} merah={obs.red_fraction:.3f}"
+            )
+            return Action(
+                walk=action.walk,
+                dx=action.dx,
+                dy=action.dy,
+                alt=True,
+                alt_hold_sec=self.cfg.alt_hold_sec,
+            )
+        return action
 
     def _continue_walk(self, obs: Observation, mine: bool) -> Action:
         if mine and self.now < self.resume_at:
@@ -521,13 +654,43 @@ class Engine:
             f"panel tidak aktif; beacon={obs.beacon} radar={obs.radar} batu={obs.rock} "
             f"{self._panel_scores(obs)} busy={obs.smelt_busy}"
         )
-        if self.guided and not (obs.prompt_smelt or self._near_wall(obs.radar)):
+        if (
+            self.guided
+            and (
+                obs.radar is None
+                or dist(
+                    (obs.radar.x, obs.radar.y),
+                    (SMELT_TARGET[0], SMELT_TARGET[1]),
+                )
+                > 3.5
+            )
+            and not obs.prompt_smelt
+        ):
             self.log(
                 "[INFO] Di luar checkpoint; putar mencari beacon lalu ulangi WALK_TO_SMELTER."
             )
             self._enter("TURN_TO_SMELTER")
             return Action(dx=self._dx(self.cfg.turn_step_deg))
         self._retry("Panel peleburan belum muncul")
+        if (
+            self.guided
+            and obs.radar
+            and not self._smelt_at_target(obs.radar)
+            and not (obs.smelt_x is None and obs.red_fraction > 0.65)
+        ):
+            self.log(
+                f"[INFO] {self.state} di luar titik peleburan radar={obs.radar}; "
+                "jalan ulang ke target sebelum ALT."
+            )
+            self.arrived_at = None
+            self.smelt_progress_at = self.now
+            self.smelt_progress_radar = obs.radar
+            self.smelt_pulse_walk = False
+            self.smelt_stop_at = None
+            self.smelt_prompt_wait_at = None
+            self.hidden_since = None
+            self._enter("WALK_TO_SMELTER")
+            return Action()
         self._enter("NUDGE_SMELT")
         dx = 0
         if (
@@ -541,14 +704,15 @@ class Engine:
         # the wall (radar x 0.92 -> 1.51); back off and look for the prompt again.
         self.nudge_back = obs.smelt_x is None and obs.red_fraction > 0.65
         self.nudge_settle = False
+        push = not self.nudge_back and not self._near_smelter_zone(obs.radar)
         self.log(
-            f"[INFO] Dorong W {self.cfg.smelt_nudge_sec:.2f}s sebelum ALT; "
+            f"[INFO] NUDGE dorong_W={push} ({self.cfg.smelt_nudge_sec:.2f}s); "
             f"prompt_x={obs.smelt_x} dx={dx} baseline_radar={obs.radar} "
             f"merah={obs.red_fraction:.3f} back={self.nudge_back}"
         )
         if self.nudge_back:
             return Action(back=True)
-        return Action(walk=True, dx=dx)
+        return Action(walk=push, dx=dx)
 
     def _begin_scan(self, obs: Observation) -> Action:
         self._enter("MINIGAME_LOOP")
@@ -701,6 +865,18 @@ class Engine:
         if self.entered is None:
             self._enter(self.state)
         elapsed = now - self.entered
+        if obs.smelt_busy:
+            if self.state in ("WALK_TO_SMELTER", "START_SMELTING", "NUDGE_SMELT"):
+                self.log(
+                    f"[INFO] Toast 'Peleburan masih berjalan.' terdeteksi di {self.state}; "
+                    "lepas input dan masuk WAIT_SMELTING."
+                )
+                self.hidden_since = None
+                self.smelt_busy_wait = True
+                self._enter("WAIT_SMELTING")
+                return Action()
+            if self.state == "WAIT_SMELTING":
+                self.smelt_busy_wait = True
         if obs.smelter and self.state != "WAIT_SMELTING":
             if self.state == "VERIFY_UNSTUCK":
                 self._retry("Panel peleburan kembali saat uji gerak")
@@ -728,6 +904,7 @@ class Engine:
         if self.state in ("START_SMELTING", "NUDGE_SMELT") and obs.no_rock:
             return self._probe(obs)
         if self.state in (
+            "BACK_UP_SMELTER",
             "TURN_TO_MINE",
             "WALK_TO_MINE",
             "WALK_TO_SMELTER",
@@ -753,6 +930,11 @@ class Engine:
                     raise Halt("Hadapkan kamera ke prompt ALT peleburan sebelum mulai.")
             case "VERIFY_UNSTUCK":
                 return self._verify(obs, elapsed)
+            case "BACK_UP_SMELTER":
+                if elapsed >= self.cfg.smelt_back_sec:
+                    self._enter("TURN_TO_MINE")
+                    return Action()
+                return Action(back=True)
             case "TURN_TO_MINE":
                 if elapsed >= self.cfg.turn_timeout_sec:
                     raise Halt("Putaran menuju tambang melewati batas waktu.")
@@ -802,7 +984,10 @@ class Engine:
                     return self._retry_smelt(obs)
             case "NUDGE_SMELT":
                 if elapsed < self.cfg.smelt_nudge_sec:
-                    return Action(walk=not self.nudge_back, back=self.nudge_back)
+                    push = not self.nudge_back and not self._near_smelter_zone(
+                        obs.radar
+                    )
+                    return Action(walk=push, back=self.nudge_back)
                 if self.nudge_back and not self.nudge_settle:
                     # Release the key and let the next frame settle before the
                     # radar delta and the ALT decision are trusted.
@@ -841,12 +1026,22 @@ class Engine:
                     return Action()
                 return self._smelt(obs)
             case "WAIT_SMELTING":
-                if elapsed >= self.cfg.smelt_timeout_sec:
+                timeout = self.cfg.smelt_timeout_sec
+                if self.smelt_busy_wait:
+                    timeout += self.cfg.smelt_timeout_grace_sec
+                if elapsed >= timeout:
                     raise Halt("Timeout menunggu peleburan selesai.")
                 if self._smelt_panel_active(obs):
+                    if obs.smelt_busy:
+                        self.smelt_busy_wait = True
                     self.hidden_since = None
                 elif self.hidden_since is None:
                     self.hidden_since = now
                 elif now - self.hidden_since >= 0.35:
+                    if self.smelt_busy_wait:
+                        self.log(
+                            "[INFO] Selesai menunggu toast peleburan; uji gerak tanpa ALT."
+                        )
+                        return self._camera_step(obs, 1)
                     return self._probe(obs)
         return Action()

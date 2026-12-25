@@ -33,6 +33,7 @@ class Settings:
     stop_on_prompt: bool = True
     allow_alt_probe: bool = True
     smelt_nudge_sec: float = 0.35
+    smelt_back_sec: float = 0.65
     alt_hold_sec: float = 0.11
     zone_extra_sec: float = 1.1
     target_timeout_sec: float = 7
@@ -73,6 +74,7 @@ LIMITS = {
     "walk_smelter_sec": (0.5, 12),
     "max_walk_sec": (1, 16),
     "smelt_nudge_sec": (0.2, 0.5),
+    "smelt_back_sec": (0.2, 1.2),
     "alt_hold_sec": (0.08, 0.15),
     "zone_extra_sec": (0, 2),
     "target_timeout_sec": (1, 30),

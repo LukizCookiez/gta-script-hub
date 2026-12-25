@@ -60,7 +60,11 @@ def test_full_cycle_and_cooldown():
     assert bot.state == "WAIT_SMELTING"
     assert step(bot, t + 14.6).dx
     step(bot, t + 15.2, scene=18, chat_lines=1)
-    assert bot.state == "TURN_TO_MINE" and bot.cycles == 1
+    assert bot.state == "BACK_UP_SMELTER" and bot.cycles == 1
+    back = step(bot, t + 15.8, scene=18, chat_lines=1)
+    assert back.back and not back.walk and not back.alt
+    step(bot, t + 15.9, scene=18, chat_lines=1)
+    assert bot.state == "TURN_TO_MINE"
 
 
 def test_replay_reaches_wall_after_red_curtain_before_pressing_alt():
@@ -359,6 +363,36 @@ def test_smelt_walk_spams_alt_until_panel_then_waits_without_alt():
     assert not step(bot, 2.1, radar=Radar(-5, -9, 160), smelter=True).alt
 
 
+@pytest.mark.parametrize("state", ["WALK_TO_SMELTER", "START_SMELTING", "NUDGE_SMELT"])
+def test_busy_without_panel_stops_inputs_and_finishes_without_retry(state):
+    bot = guided_walk(False)
+    bot.carrying = True
+    bot._enter(state)
+    wall = Radar(0.2, -0.1, 90)
+    busy = step(bot, 2, smelt_busy=True, rock=True)
+    assert not busy.alt and not busy.walk and not busy.back
+    assert bot.state == "WAIT_SMELTING"
+    assert not step(bot, 21, smelt_busy=True, radar=wall, rock=True).alt
+    assert not step(bot, 21.1, radar=wall, rock=True).alt
+    assert not step(bot, 21.5, radar=wall, rock=True).alt
+    assert not step(bot, 21.6, radar=wall, smelt_busy=True).alt
+    assert not step(bot, 21.7, radar=wall, red_fraction=0.6).dx
+    probe = step(bot, 22.1, radar=wall, red_fraction=0.6)
+    assert probe.dx and not probe.alt
+    assert not step(bot, 22.7, radar=Radar(0.2, -0.1, 98), red_fraction=0.6).alt
+    assert bot.state == "BACK_UP_SMELTER" and bot.cycles == 1 and bot.failures == 0
+    assert step(bot, 22.8, radar=Radar(0.2, -0.1, 98)).back
+
+
+def test_smelt_walk_spams_alt_with_prompt_before_corner():
+    bot = guided_walk(False)
+    approach = step(bot, 2, radar=Radar(-3, -4, 160), prompt_smelt=True)
+    assert approach.walk and approach.alt
+    assert approach.alt_hold_sec == bot.cfg.alt_hold_sec
+    busy = step(bot, 2.3, radar=Radar(-2.5, -3.5, 160), smelt_busy=True)
+    assert not busy.walk and not busy.alt and bot.state == "WAIT_SMELTING"
+
+
 def test_smelt_retry_outside_checkpoint_reacquires_beacon_route():
     bot = Engine(Settings(dx_per_degree=3), print)
     bot.guided = True
@@ -505,7 +539,9 @@ def test_radar_steers_back_to_wall_after_beacon():
     assert step(bot, t + 2, beacon=0.5, radar=Radar(-8, -16, 153)).walk
     assert step(bot, t + 2.3, radar=Radar(-7, -14, 153)).dx > 0
     assert step(bot, t + 3.5, scene=20, radar=Radar(-2, -1, 160)).dx < 0
-    assert step(bot, t + 4, prompt_smelt=True, radar=Radar(0, 0, 90)).alt
+    settle = step(bot, t + 4, prompt_smelt=True, radar=Radar(0, 0, 90))
+    assert not settle.walk and not settle.alt
+    assert step(bot, t + 4.4, prompt_smelt=True, radar=Radar(0, 0, 90)).alt
 
 
 def guided_walk(mine):
@@ -523,19 +559,18 @@ def test_walk_uses_two_bounded_legs_only_after_crossing_radar_midpoint():
     with pytest.raises(Halt, match="prompt"):
         step(bot, 11.1, scene=80, radar=Radar(-8, -15, -18))
     bot = guided_walk(False)
-    with pytest.raises(Halt, match="prompt"):
-        step(bot, 5.6, scene=20, radar=Radar(-7, -12, 160))
+    assert step(bot, 5.6, scene=20, radar=Radar(-7, -12, 160)).walk
 
 
 def test_on_arrival_release_w_face_wall_and_wait_for_delayed_prompt():
     bot = guided_walk(False)
     step(bot, 3.8, scene=20, radar=Radar(-5, -8, 160))
     step(bot, 5.3, scene=40, radar=Radar(-2.5, -2.4, 160))
-    turn = step(bot, 7.3, scene=70, radar=Radar(-0.3, -0.2, 90))
-    assert not turn.walk and not turn.alt and turn.dx < 0
-    at_wall = step(bot, 7.7, radar=Radar(-0.5, 0.2, 30))
-    assert not at_wall.walk and not at_wall.alt
-    assert step(bot, 7.9, radar=Radar(0, 0.3, 0), prompt_smelt=True).alt
+    turn = step(bot, 7.3, scene=70, radar=Radar(-0.05, 0.0, 90))
+    assert not turn.walk and not turn.alt and not turn.dx
+    settle = step(bot, 7.5, radar=Radar(-0.05, 0.0, 30), prompt_smelt=True)
+    assert not settle.walk and not settle.alt
+    assert step(bot, 7.9, radar=Radar(-0.05, 0.0, 0), prompt_smelt=True).alt
 
 
 def test_late_mine_prompt_does_not_cause_overshoot_or_unverified_retry():
@@ -632,45 +667,53 @@ def test_recent_checkpoint_and_wall_can_replace_obscured_prompt():
     bot.carrying = True
     step(bot, 3.6, radar=Radar(-5, -8, 160))
     step(bot, 5.6, radar=Radar(-2, -1, 115), red_fraction=0.96)
-    wall = Radar(-0.4, -0.3, 40)
-    assert not step(bot, 6.1, radar=wall, red_fraction=0.26).walk
-    assert step(bot, 7, radar=wall).alt
+    wall = Radar(0.25, -0.18, 40)
+    tap = step(bot, 6.1, radar=wall, red_fraction=0.26)
+    assert not tap.walk and not tap.alt
+    assert step(bot, 6.95, radar=wall).alt
     assert bot.state == "START_SMELTING"
-    assert step(bot, 8.6, radar=wall).walk
-    assert step(bot, 9, radar=wall).alt
+    retry_wait = step(bot, 8.55, radar=wall)
+    assert not retry_wait.walk and not retry_wait.back
+    assert step(bot, 8.95, radar=wall).alt
 
 
 def test_stale_red_does_not_authorize_smelt():
     bot = guided_walk(False)
+    bot.cfg = Settings(dx_per_degree=3, allow_alt_probe=False)
     assert step(bot, 2, radar=Radar(-6, -9, 160), red_fraction=0.9).walk
     step(bot, 4, radar=Radar(-3, -2, 140))
-    wall = Radar(-0.3, 0.4, -10)
-    assert not step(bot, 6.5, radar=wall).walk
-    with pytest.raises(Halt, match="prompt"):
-        step(bot, 8.3, radar=wall)
+    wall = Radar(0.25, -0.18, -10)
+    wait = step(bot, 6.5, radar=wall)
+    assert not wait.walk and not wait.alt
+    with pytest.raises(Halt, match="[Pp]rompt"):
+        step(bot, 7.4, radar=wall)
 
 
 def test_walk_timeout_cannot_force_probe_while_facing_away_from_wall():
     bot = guided_walk(False)
+    bot.cfg = Settings(dx_per_degree=3, allow_alt_probe=False)
     step(bot, 4, radar=Radar(-5, -8, 160))
     step(bot, 9, radar=Radar(-2, -1, 115), red_fraction=0.96)
-    with pytest.raises(Halt, match="prompt"):
-        step(bot, 11.1, radar=Radar(-0.4, -0.3, 110))
+    arrived = step(bot, 11.1, radar=Radar(0.25, -0.18, 110))
+    assert not arrived.walk and not arrived.alt
+    with pytest.raises(Halt, match="[Pp]rompt"):
+        step(bot, 12.0, radar=Radar(0.25, -0.18, 110))
 
 
 def test_smelt_retry_aims_at_prompt_and_stops_for_server_notice():
     bot = guided_walk(False)
     bot.carrying = True
-    wall = Radar(0.28, 0.71, 45)
-    assert step(bot, 4, radar=wall, prompt_smelt=True).alt
-    nudge = step(bot, 5.6, radar=wall, prompt_smelt=True, smelt_x=0.31)
-    assert nudge.walk and nudge.dx < 0 and not nudge.alt
-    assert step(bot, 5.8, radar=wall).walk
-    retry = step(bot, 6, radar=wall)
+    wall = Radar(0.25, -0.18, 45)
+    assert not step(bot, 4, radar=wall, prompt_smelt=True).alt
+    assert step(bot, 4.4, radar=wall, prompt_smelt=True).alt
+    nudge = step(bot, 6.0, radar=wall, prompt_smelt=True, smelt_x=0.31)
+    assert not nudge.walk and not nudge.back and nudge.dx < 0 and not nudge.alt
+    assert not step(bot, 6.2, radar=wall).walk
+    retry = step(bot, 6.4, radar=wall)
     assert retry.alt and not retry.walk
-    clear = step(bot, 6.3, radar=wall, no_rock=True, red_fraction=0.34)
+    clear = step(bot, 6.7, radar=wall, no_rock=True, red_fraction=0.34)
     assert not clear.alt and not clear.walk and not bot.carrying
-    step(bot, 7, radar=Radar(0.28, 0.71, 53), red_fraction=0.3)
+    step(bot, 7.4, radar=Radar(0.28, 0.71, 53), red_fraction=0.3)
     assert bot.state == "TURN_TO_MINE" and bot.cycles == 0
 
 
@@ -703,9 +746,10 @@ def test_disabled_probe_never_sends_alt_on_red_alone():
 
 def test_lost_radar_blocks_nudge_even_if_prompt_is_visible():
     bot = guided_walk(False)
-    assert step(bot, 5, radar=Radar(0, 0, 20), prompt_smelt=True).alt
+    assert step(bot, 5, radar=Radar(0, 0, 20), prompt_smelt=True).alt is False
+    assert step(bot, 5.4, radar=Radar(0, 0, 20), prompt_smelt=True).alt
     with pytest.raises(Halt, match="radar"):
-        step(bot, 6.6, prompt_smelt=True)
+        step(bot, 7.0, prompt_smelt=True)
 
 
 def test_second_probe_cannot_drop_an_existing_radar_lock():
@@ -721,13 +765,14 @@ def test_second_probe_cannot_drop_an_existing_radar_lock():
 def test_nudge_guard_waits_without_alt_when_radar_stalls_near_panel(capsys):
     bot = guided_walk(False)
     bot.carrying = True
-    wall = Radar(-0.35, -0.12, 64)
-    assert step(bot, 4, radar=wall, prompt_smelt=True).alt
+    wall = Radar(0.25, -0.18, 64)
+    assert step(bot, 4, radar=wall, prompt_smelt=True).alt is False
+    assert step(bot, 4.4, radar=wall, prompt_smelt=True).alt
     assert bot.state == "START_SMELTING"
     scores = {"smelter": 0.806, "scanner": 0.315}
-    nudge = step(bot, 5.6, radar=wall, prompt_smelt=True, scores=scores)
-    assert nudge.walk and bot.state == "NUDGE_SMELT"
-    wait = step(bot, 6.0, radar=Radar(-0.34, -0.12, 64), scores=scores)
+    nudge = step(bot, 6.0, radar=wall, prompt_smelt=True, scores=scores)
+    assert not nudge.walk and not nudge.back and bot.state == "NUDGE_SMELT"
+    wait = step(bot, 6.4, radar=Radar(0.26, -0.18, 64), scores=scores)
     assert not wait.alt and not wait.walk
     assert bot.state == "WAIT_SMELTING"
     assert bot.smelt_retries == 0
@@ -735,18 +780,55 @@ def test_nudge_guard_waits_without_alt_when_radar_stalls_near_panel(capsys):
     out = capsys.readouterr().out
     assert "delta_posisi=0.01" in out
     assert "Reset retry peleburan" in out
-    hidden = step(bot, 6.5, radar=Radar(-0.34, -0.12, 64), scores=scores)
+    hidden = step(bot, 6.9, radar=Radar(0.26, -0.18, 64), scores=scores)
     assert not hidden.alt and not hidden.dx
 
 
-def test_smelt_prompt_waits_until_character_reaches_wall():
+def test_smelt_prompt_off_target_homes_instead_of_alt(monkeypatch):
     bot = guided_walk(False)
     step(bot, 4, radar=Radar(-5, -8, 160))
     step(bot, 5, radar=Radar(-2.6, -2.2, 120))
-    far = step(bot, 5.2, radar=Radar(-0.6, -0.2, 95), prompt_smelt=True)
-    assert far.walk and not far.alt
-    near = step(bot, 5.4, radar=Radar(-0.35, -0.1, 80), prompt_smelt=True)
-    assert near.alt and not near.walk
+    prompt = step(bot, 5.2, radar=Radar(-0.8, -0.2, 95), prompt_smelt=True)
+    assert not prompt.walk and not prompt.alt and prompt.walk_hold_sec == 0.12
+    assert prompt.dx < 0
+    assert bot.state == "WALK_TO_SMELTER"
+    near = step(bot, 5.5, radar=Radar(0.25, -0.18, 95), prompt_smelt=True)
+    assert not near.alt and not near.walk
+    assert step(bot, 5.9, radar=Radar(0.25, -0.18, 95), prompt_smelt=True).alt
+
+
+def test_smelt_prompt_at_y_over_limit_steers_toward_target():
+    bot = guided_walk(False)
+    step(bot, 4, radar=Radar(-5, -8, 160))
+    step(bot, 5, radar=Radar(-2.6, -2.2, 120))
+    # Live failure: prompt visible at (-0.14, 0.32), too early and y > 0.30.
+    off = step(bot, 5.2, radar=Radar(-0.14, 0.32, 95), prompt_smelt=True)
+    assert not off.alt and off.walk_hold_sec == 0.12
+    # Heading 38° (north-east in radar coords) lowers y back into range.
+    assert off.dx < 0
+    assert bot.state == "WALK_TO_SMELTER"
+
+
+def test_smelt_walk_stops_by_two_dimensional_radius_after_legacy_timers():
+    bot = guided_walk(False)
+    bot.cfg = Settings(walk_smelter_sec=0.5, zone_extra_sec=0, max_walk_sec=4)
+    assert step(bot, 1, radar=Radar(-4, -6, 160), red_fraction=0.8).walk
+    assert step(bot, 3, radar=Radar(-2, -2, 122)).walk
+    far_up = step(bot, 5, radar=Radar(0.1, 1.2, 90))
+    assert not far_up.walk and far_up.walk_hold_sec == 0.12 and not far_up.alt
+    assert not step(bot, 5.1, radar=Radar(0.1, 0.1, 90)).walk
+    far = step(bot, 5.2, radar=Radar(0.99, 0.1, 90), prompt_smelt=True)
+    assert not far.walk and not far.alt and far.walk_hold_sec == 0.12
+
+
+def test_smelt_walk_max_timeout_still_protects_against_stuck_radar():
+    bot = guided_walk(False)
+    bot.cfg = Settings(walk_smelter_sec=0.5, max_walk_sec=4)
+    stuck = Radar(-4, -6, 160)
+    assert step(bot, 1, radar=stuck).walk
+    assert step(bot, 4.9, radar=stuck).walk
+    with pytest.raises(Halt, match="macet"):
+        step(bot, 5.1, radar=stuck)
 
 
 def test_final_arrival_rotation_caps_dx_even_with_large_calibration():
@@ -757,7 +839,43 @@ def test_final_arrival_rotation_caps_dx_even_with_large_calibration():
     step(bot, 5.2, radar=Radar(-2.5, -2.4, 160))
     turn = step(bot, 7.3, radar=Radar(-0.3, -0.2, 90))
     assert not turn.walk and not turn.alt
-    assert turn.dx == -45
+    assert -45 <= turn.dx <= 45 and turn.walk_hold_sec == 0.12
+
+
+def test_smelt_retry_off_target_repositions_instead_of_alt():
+    bot = guided_walk(False)
+    bot.carrying = True
+    good = Radar(0.25, -0.18, 95)
+    assert not step(bot, 4, radar=good, prompt_smelt=True).alt
+    assert step(bot, 4.4, radar=good, prompt_smelt=True).alt
+    bot.cfg = Settings(dx_per_degree=3, panel_timeout_sec=1.5)
+    bad = Radar(0.65, 0.45, 95)
+    retry = step(bot, 6.0, radar=bad, prompt_smelt=True)
+    assert not retry.alt and not retry.walk
+    assert bot.state == "WALK_TO_SMELTER"
+    homing = step(bot, 6.1, radar=bad, prompt_smelt=True)
+    assert not homing.alt and not homing.walk
+    assert homing.walk_hold_sec == 0.12 and homing.dx < 0
+
+
+def test_smelt_endgame_taps_from_prompt_edge_then_alts_only_settled_at_target():
+    bot = guided_walk(False)
+    bot.carrying = True
+    edge = step(bot, 4, radar=Radar(-0.12, 0.45, 78.8), prompt_smelt=True)
+    assert not edge.walk and not edge.alt and edge.walk_hold_sec == 0.12
+    assert edge.dx < 0
+    # Live failure: prompt seen while still moving at the window edge
+    # (0.85, 0.23); release W and settle instead of ALT-ing mid-slide.
+    stop = step(bot, 4.5, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True)
+    assert not stop.walk and not stop.alt and stop.walk_hold_sec is None
+    assert not step(bot, 4.6, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True).alt
+    # Still outside the target radius: keep correcting with a short tap.
+    correct = step(bot, 4.9, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True)
+    assert not correct.alt and correct.walk_hold_sec == 0.12 and correct.dx < 0
+    # Prompt at the target: brake first, ALT only after the settle delay.
+    inside = step(bot, 5.4, radar=Radar(0.55, -0.05, 30), prompt_smelt=True)
+    assert not inside.walk and not inside.alt
+    assert step(bot, 5.8, radar=Radar(0.55, -0.05, 30), prompt_smelt=True).alt
 
 
 def test_cycle_completion_resets_smelt_retry_counters():
@@ -771,10 +889,31 @@ def test_cycle_completion_resets_smelt_retry_counters():
     bot.probe_heading = None
     bot.probe_attempt = 1
     action = step(bot, 1, scene=40)
-    assert not action.alt and bot.state == "TURN_TO_MINE"
+    assert not action.alt and bot.state == "BACK_UP_SMELTER"
     assert bot.cycles == 1
     assert bot.smelt_retries == 0
     assert "Panel peleburan belum muncul" not in bot.attempts
+
+
+def test_post_smelt_backs_up_before_turning_to_mine():
+    bot = guided_walk(False)
+    bot.carrying = True
+    bot._enter("VERIFY_UNSTUCK")
+    bot.entered = 0
+    bot.scene = np.zeros((8, 8), np.uint8)
+    bot.probe_heading = None
+    bot.probe_attempt = 1
+    wall = Radar(0.25, -0.18, 45)
+    step(bot, 1, scene=40, radar=wall)
+    assert bot.state == "BACK_UP_SMELTER" and bot.cycles == 1
+    back = step(bot, 1.1, radar=wall)
+    assert back.back and not back.walk and not back.dx and not back.alt
+    still = step(bot, 1.6, radar=Radar(0.05, -0.4, 45))
+    assert still.back and bot.state == "BACK_UP_SMELTER"
+    done = step(bot, 1.66, radar=Radar(0.05, -0.4, 45))
+    assert not done.back and bot.state == "TURN_TO_MINE"
+    turn = step(bot, 1.76, radar=Radar(0.05, -0.4, 5))
+    assert turn.dx and not turn.back and bot.state == "TURN_TO_MINE"
 
 
 def test_hovered_green_disk_parks_cursor_without_waiting_for_timeout():
@@ -800,10 +939,10 @@ def test_arrival_keeps_a_shallow_turn_instead_of_steering_to_minus_ten():
     step(bot, 5.2, radar=Radar(-2.5, -2.4, 160))
     turn = step(bot, 7.3, radar=Radar(-0.39, -0.24, 90))
     assert not turn.walk and not turn.alt
-    assert -45 <= turn.dx < 0
-    # A second frame at the wall must not slam the camera further right.
+    assert 0 <= turn.dx <= 45 and turn.walk_hold_sec == 0.12
+    # A second frame at the target must not slam the camera further.
     again = step(bot, 7.5, radar=Radar(-0.03, -0.06, 90))
-    assert not again.walk and not again.alt and again.dx >= turn.dx
+    assert not again.walk and not again.alt and again.dx <= turn.dx
 
 
 def test_turn_to_smelter_caps_dx_and_waits_for_a_new_beacon_reading(capsys):
@@ -823,22 +962,26 @@ def test_nudge_smelt_backs_off_instead_of_pushing_w_inside_red_zone(capsys):
     bot = guided_walk(False)
     bot.carrying = True
     wall = Radar(0.92, 0.28, 76)
-    assert step(bot, 4, radar=wall, prompt_smelt=True).alt
-    retry = step(bot, 5.6, radar=wall, red_fraction=0.825)
+    assert not step(bot, 4, radar=Radar(0.25, -0.18, 45), prompt_smelt=True).alt
+    assert step(bot, 4.4, radar=Radar(0.25, -0.18, 45), prompt_smelt=True).alt
+    retry = step(bot, 6.0, radar=wall, red_fraction=0.825)
     assert retry.back and not retry.walk and bot.state == "NUDGE_SMELT"
     assert "back=True" in capsys.readouterr().out
     # Mid-nudge keeps reversing, then releases the key for a fresh frame.
-    assert step(bot, 5.7, radar=wall, red_fraction=0.825).back
-    settle = step(bot, 5.95, radar=Radar(0.60, 0.24, 76), red_fraction=0.700)
+    assert step(bot, 6.1, radar=wall, red_fraction=0.825).back
+    settle = step(bot, 6.4, radar=Radar(0.60, 0.24, 76), red_fraction=0.700)
     assert not settle.back and not settle.walk and not settle.alt
     assert "tunggu frame segar" in capsys.readouterr().out
 
 
-def test_nudge_smelt_keeps_pushing_w_when_prompt_is_still_visible():
+def test_nudge_smelt_does_not_push_w_inside_smelter_zone():
     bot = guided_walk(False)
     bot.carrying = True
-    wall = Radar(0.28, 0.71, 45)
-    assert step(bot, 4, radar=wall, prompt_smelt=True).alt
-    retry = step(bot, 5.6, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80)
-    assert retry.walk and not retry.back
+    wall = Radar(0.25, -0.18, 45)
+    assert not step(bot, 4, radar=wall, prompt_smelt=True).alt
+    assert step(bot, 4.4, radar=wall, prompt_smelt=True).alt
+    retry = step(bot, 6.0, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80)
+    assert not retry.walk and not retry.back and not retry.alt
+    settled = step(bot, 6.4, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80)
+    assert settled.alt and not settled.walk
 

@@ -162,7 +162,12 @@ class Desktop:
         self._check()
         self._movement_key("S", action.back)
         self._movement_key("A", action.left)
-        self._walk(action.walk)
+        if action.walk_hold_sec is not None:
+            self._walk(True)
+            time.sleep(max(0.0, float(action.walk_hold_sec)))
+            self._walk(False)
+        else:
+            self._walk(action.walk)
         if action.dx or action.dy:
             self._mouse(self.api.MOUSEEVENTF_MOVE, action.dx, action.dy)
         if action.alt:

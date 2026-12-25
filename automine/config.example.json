@@ -25,6 +25,7 @@
     "stop_on_prompt": true,
     "allow_alt_probe": true,
     "smelt_nudge_sec": 0.35,
+    "smelt_back_sec": 0.65,
     "alt_hold_sec": 0.11,
     "zone_extra_sec": 1.1,
     "target_timeout_sec": 7,
