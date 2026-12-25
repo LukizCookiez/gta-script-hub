@@ -851,7 +851,10 @@ class Bot:
                         self.log("Inventaris terbuka, menunggu label Cacing terbaca...")
                         self.inv_ready_logged = True
                     return
-                if self.last_layout is not None and not self.cfg.get("bait_cell"):
+                # Jika judul cocok, grid belum diperiksa saat panel dibuka.
+                if not self.cfg.get("bait_cell") and (
+                    self.last_layout is not None or detect_inventory_layout(gray) is not None
+                ):
                     self._fail_cycle(now, "label Cacing tidak ditemukan di inventaris")
                     return
                 self.log("Label Cacing tidak dikenali - pakai koordinat cadangan")
