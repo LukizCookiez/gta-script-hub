@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.9: Perbaikan Auto Fishing dan Auto Mining
+
+- Auto Fishing mengenali inventaris dari susunan slot dan tombol Gunakan saat nama karakter berbeda dari contoh.
+- Auto Fishing mencari label Cacing di slot mana pun. Jika slot terlihat tetapi label tidak terbaca, bot membatalkan siklus kecuali ada koordinat umpan yang sudah diatur.
+- Auto Fishing mengurangi penggunaan memori dengan menghindari penyalinan gambar layar tambahan pada setiap frame.
+- Auto Mining mengenali panel pemindai dari tombol X merah ketika judul panel sulit terbaca, sehingga panel tidak dibuka ulang.
+- Saat mendekati peleburan, Auto Mining menyesuaikan arah berdasarkan radar, melangkah pendek, lalu berhenti sebelum menekan ALT di titik interaksi.
+- Saat pesan "Peleburan masih berjalan" muncul di chat, Auto Mining menunggu tanpa mengulang ALT. Setelah peleburan selesai, karakter mundur sebentar sebelum kembali ke tambang.
+
 ## v1.3.7: Auto Mining di Runner dan perbaikan alur
 
 - Auto Mining tersedia di Runner dalam mode dry-run, kalibrasi kamera, dan otomatis.
