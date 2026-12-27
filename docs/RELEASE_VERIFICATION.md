@@ -1,5 +1,17 @@
 # Verifikasi rilis
 
+## Verifikasi 1.4.0
+
+Tanggal: 27 Desember 2026. Windows x64, Python 3.13.1, PyInstaller 6.20.0. Installer rilis 1.4.0 dibuat oleh workflow Release pada tag `v1.4.0`; hasil run CI belum diamati saat catatan ini ditulis.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Regresi | Pytest 817 lulus, 5 dilewati. `ruff check automine tests/automine` lulus. `git diff --check` bersih selain peringatan LF/CRLF. |
+| Deteksi radar | Fixture low-texture dengan banner menutup peta dan bingkai oval, plus sintetis 1920x1080, 1280x720, 1024x768, 800x600, dan 2560x1440 membaca posisi dan arah. Prompt ALT terbaca pada ukuran kecil lewat filter teks khusus. |
+| Build lokal | `cmd /c build.bat` selesai; `tools/verify_build.py` PASS, resource PE 1.4.0.0, bundle hanya data generik allowlist, smoke worker lulus, selftest Auto Fishing tanpa input game lulus. |
+| Uji langsung mod low-texture | GTA:SA:MP 1920x1080 dengan mod tekstur low. Dua siklus berurutan tanpa intervensi: tambang, pemindaian, berbalik 180 derajat, jalan ke peleburan, panel terbuka, lalu `Siklus 1 selesai` dan `Siklus 2 selesai`. Tidak ada pesan WARN/ERROR dan tidak ada tombol tertahan saat worker dihentikan. |
+| Batas uji ini | Belum menguji resolusi lain di GTA langsung, instalasi 1.4.0 di laptop pengguna, pembaruan lewat GitHub, dan penandatanganan sertifikat. |
+
 ## Verifikasi 1.3.5
 
 Audit [Checks pada `2308fcb`](https://github.com/LukizCookiez/gta-script-hub/actions/runs/51267278779) gagal. Pengujian lokal dengan perintah audit yang sama melaporkan CVE-2026-137940 pada Pillow 13.0.0. **Jangan distribusikan installer lokal dari `2308fcb`.** Gunakan installer hasil workflow Release untuk tag `v1.3.5` dan cocokkan dengan `SHA256SUMS` dari rilis yang sama.

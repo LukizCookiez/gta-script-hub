@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.0: Auto Mining mengikuti radar, bukan timer
+
+- Auto Mining membaca bingkai minimap, huruf N, dan pola halaman langsung, sehingga tetap mengenali posisi dan arah pada mod grafik low-texture dengan radar bulat maupun oval.
+- Resolusi selain 1920 x 1080 dinormalisasi sebelum pembacaan layar; koordinat klik dikembalikan ke ukuran jendela asli.
+- Rute ke tambang dan peleburan memakai koordinat target serta umpan balik arah radar, bukan durasi detik. `walk_mine_sec` dan `walk_smelter_sec` kini hanya dipakai pada pemutaran dry-run tanpa radar.
+- ALT ditekan berkala sambil berjalan ke batu, berhenti saat pemindai terbuka, lalu menyala lagi setelah karakter berbalik 180 derajat, menjauh dari area batu, dan mendekati peleburan.
+- ALT tetap ditekan selama beberapa meter terakhir sampai panel peleburan terbuka, karena area yang diterima server lebih lebar daripada titik acuan radar.
+- Sesampainya di tembok, kamera diputar kembali menghadap peleburan sebelum ALT di tempat; bila kamera tidak bergerak selama 8 detik, sesi dijeda dengan pesan periksa kalibrasi DX.
+- Bila jarak ke tujuan tidak berkurang selama `max_walk_sec` atau radar tidak terbaca, Auto Mining melepas tombol dan menjeda sesi alih-alih mengirim input buta.
+- Verifikasi: 817 tes lulus, 5 dilewati; `ruff` bersih; build lokal lolos `verify_build`; uji langsung di mod low-texture 1920 x 1080 menyelesaikan dua siklus tambang, pemindaian, dan peleburan tanpa intervensi. Auto Fishing tidak diubah.
+
 ## v1.3.9: Perbaikan Auto Fishing dan Auto Mining
 
 - Auto Fishing mengenali inventaris dari susunan slot dan tombol Gunakan saat nama karakter berbeda dari contoh.
