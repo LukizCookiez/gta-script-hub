@@ -3,6 +3,7 @@
 Alur utama: prompt mini-game dicek paling awal, lalu bar MEMANCING/IKAN
 MENGGIGIT, lalu buka inventaris lewat chat dan pakai umpan.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,11 +31,11 @@ from .vision import (
 REF_W, REF_H = 1918, 1078
 
 ROIS = {
-    "bar": (0.300, 0.790, 0.545, 0.880),      # judul bar MEMANCING / IKAN MENGGIGIT!
-    "key": (0.360, 0.900, 0.540, 0.970),      # blok "[ KEY ]" di baris prompt
-    "title": (0.100, 0.200, 0.450, 0.350),    # judul panel inventaris
-    "bait": (0.180, 0.290, 0.510, 0.790),     # label umpan di dalam grid
-    "use": (0.450, 0.380, 0.700, 0.660),      # tombol menu merah "Gunakan"
+    "bar": (0.300, 0.790, 0.545, 0.880),  # judul bar MEMANCING / IKAN MENGGIGIT!
+    "key": (0.360, 0.900, 0.540, 0.970),  # blok "[ KEY ]" di baris prompt
+    "title": (0.100, 0.200, 0.450, 0.350),  # judul panel inventaris
+    "bait": (0.180, 0.290, 0.510, 0.790),  # label umpan di dalam grid
+    "use": (0.450, 0.380, 0.700, 0.660),  # tombol menu merah "Gunakan"
 }
 
 # Kotak chat input (untuk tahu apakah chat masih terbuka saat mengulang).
@@ -44,6 +45,10 @@ BAIT_DX, BAIT_DY = 50.0, 55.0
 # Koordinat cadangan bila template label / tombol tidak ditemukan (fraksi layar).
 FALLBACK_BAIT = (0.2853, 0.3636)
 FALLBACK_USE = (0.5881, 0.4981)
+# Prompt harus terbaca sama pada dua frame berurutan sebelum tombol ditekan.
+PROMPT_CONFIRM_SEC = 0.12
+# Bacaan yang hampir sempurna boleh langsung dipercaya (tanpa frame kedua).
+PROMPT_CONFIRM_SCORE = 0.90
 
 
 @dataclass
@@ -111,7 +116,14 @@ class LiveActuator:
 
 class Bot:
     IDLE, OPENING, INVENTORY, PENDING, CASTING, BITE, COOLDOWN = (
-        "IDLE", "OPENING", "INVENTORY", "PENDING", "CASTING", "BITE", "COOLDOWN")
+        "IDLE",
+        "OPENING",
+        "INVENTORY",
+        "PENDING",
+        "CASTING",
+        "BITE",
+        "COOLDOWN",
+    )
 
     # Alias untuk API lama Hub dan tes yang masih memakai nama fase rinci.
     OPEN_INV = OPENING
@@ -228,6 +240,8 @@ class Bot:
         self.inv_use_retries = 0
         self.inv_use_clicked = False
         self.cur_key = None
+        self.prompt_key = None
+        self.prompt_since = 0.0
         self.last_press = -10.0
         self.last_press_start = -10.0
         self.key_unchanged_count = 0
@@ -252,8 +266,10 @@ class Bot:
     # ---- persiapan skala/resolusi --------------------------------------
     def prepare(self, W: int, H: int):
         self.W, self.H = int(W), int(H)
-        self.roi = {k: (int(v[0] * W), int(v[1] * H), int(v[2] * W), int(v[3] * H))
-                    for k, v in ROIS.items()}
+        self.roi = {
+            k: (int(v[0] * W), int(v[1] * H), int(v[2] * W), int(v[3] * H))
+            for k, v in ROIS.items()
+        }
         self.roi_candidates = {
             name: geometry.roi_candidates(name, self.W, self.H)
             for name in ("bar", "prompt", "bait", "use", "title")
@@ -285,20 +301,22 @@ class Bot:
         # bisa terbaca sebagai huruf lain (mis. ALT terbaca N).
         primary_scale = [self.scales[0]]
         self.var = {
-            name: variants_for(base, primary_scale)
-            for name, base in self.base.items()
+            name: variants_for(base, primary_scale) for name, base in self.base.items()
         }
         self.var_keys = {
-            nm: variants_for(t, primary_scale)
-            for nm, t in self.base_keys.items()
+            nm: variants_for(t, primary_scale) for nm, t in self.base_keys.items()
         }
         # Template asli (skala referensi) untuk pencocokan pada ROI yang
         # dinormalkan kembali ke 1918x1078. Menjaga ketajaman template saat
         # resolusi game lebih kecil dari referensi.
-        self.var_ref = {name: scaled_variants(base, 1.0, 1.0, factors=(1.0,))
-                        for name, base in self.base.items()}
-        self.var_ref_keys = {nm: scaled_variants(t, 1.0, 1.0, factors=(1.0,))
-                             for nm, t in self.base_keys.items()}
+        self.var_ref = {
+            name: scaled_variants(base, 1.0, 1.0, factors=(1.0,))
+            for name, base in self.base.items()
+        }
+        self.var_ref_keys = {
+            nm: scaled_variants(t, 1.0, 1.0, factors=(1.0,))
+            for nm, t in self.base_keys.items()
+        }
         self.key_templates = {
             nm: self.base_keys[nm] for nm in self.key_pool if nm in self.base_keys
         }
@@ -390,7 +408,7 @@ class Bot:
         ex0, ey0 = max(0, x0 - margin), max(0, y0 - margin)
         ex1, ey1 = min(ww, x1 + margin), min(hh, y1 + margin)
         rel = rel_map(gray[ey0:ey1, ex0:ex1])
-        return rel[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0]
+        return rel[y0 - ey0 : y1 - ey0, x0 - ex0 : x1 - ex0]
 
     def _roi_raw(self, gray: np.ndarray, roi_key: str) -> np.ndarray:
         x0, y0, x1, y1 = self.roi[roi_key]
@@ -420,8 +438,9 @@ class Bot:
         self._ref_cache[cache_key] = crop
         return crop
 
-    def _roi_ref(self, gray: np.ndarray, roi_key: str, rel: bool = True,
-                 margin: int = 8) -> np.ndarray:
+    def _roi_ref(
+        self, gray: np.ndarray, roi_key: str, rel: bool = True, margin: int = 8
+    ) -> np.ndarray:
         """ROI yang diskalakan balik ke resolusi referensi 1918x1078.
 
         Game merender HUD dan panel SA-MP mengikuti lebar dan tinggi layar.
@@ -443,14 +462,13 @@ class Bot:
         my = int(round((y0 - ey0) * fh))
         mw = max(4, int(round((x1 - x0) * fw)))
         mh = max(4, int(round((y1 - y0) * fh)))
-        out = arr[my:my + mh, mx:mx + mw]
+        out = arr[my : my + mh, mx : mx + mw]
         if self._ref_cache is None:
             self._ref_cache = {}
         self._ref_cache[cache_key] = out
         return out
 
-    def _best_match(self, gray: np.ndarray, roi_key: str, variants,
-                    ref_variants=None):
+    def _best_match(self, gray: np.ndarray, roi_key: str, variants, ref_variants=None):
         """Cocokkan template di peta kontras dan frame mentah.
 
         Beberapa template lebih dekat ke frame mentah, sedangkan yang lain
@@ -467,9 +485,7 @@ class Bot:
             fw = REF_W / float(max(1, self.W))
             fh = REF_H / float(max(1, self.H))
             for rel in (True, False):
-                found = match_variants(
-                    self._roi_ref(gray, roi_key, rel), ref_variants
-                )
+                found = match_variants(self._roi_ref(gray, roi_key, rel), ref_variants)
                 if found is not None and (best is None or found[0] > best[0]):
                     score, lx, ly, f, tw, th = found
                     best = (score, lx / fw, ly / fh, f, tw / fw, th / fh)
@@ -491,8 +507,9 @@ class Bot:
         return self._best_match(gray, roi_key, variants, ref_variants)
 
     def _match_title(self, gray):
-        return self._match(gray, "title", self.var["inv_title"],
-                           self.var_ref["inv_title"])
+        return self._match(
+            gray, "title", self.var["inv_title"], self.var_ref["inv_title"]
+        )
 
     def _inventory_visible(self, gray: np.ndarray) -> bool:
         # Judul lama memuat nama pemain. Untuk karakter lain, cocokkan
@@ -583,8 +600,8 @@ class Bot:
         length = end - start
         if not min_len <= length <= max_len:
             return False
-        top = bright_rows[max(0, start - 5):max(0, start - 1)]
-        bot = bright_rows[min(len(bright_rows), end):min(len(bright_rows), end + 5)]
+        top = bright_rows[max(0, start - 5) : max(0, start - 1)]
+        bot = bright_rows[min(len(bright_rows), end) : min(len(bright_rows), end + 5)]
         top_b = float(top.max()) if len(top) else 0.0
         bot_b = float(bot.max()) if len(bot) else 0.0
         return top_b >= 0.50 and bot_b >= 0.50
@@ -704,17 +721,29 @@ class Bot:
             if self._save_key_stuck_crop(frame, gray, now):
                 self.key_debug_saved = True
 
-    def _on_key_prompt(self, now: float, key: str, score: float,
-                       frame=None, gray=None):
+    def _on_key_prompt(self, now: float, key: str, score: float, frame=None, gray=None):
         if self.phase != self.BITE:
-            self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)")
+            self.set_phase(
+                self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)"
+            )
             self.cur_key = None
+            self.prompt_key = None
             self.last_press = -10.0
             self.last_press_start = -10.0
             self._reset_key_tracking()
         self.last_bite = now
         self.last_bar = now
         if key != self.cur_key:
+            # Satu frame yang goyah tidak boleh menekan tombol lain: server
+            # menghitung tombol salah sebagai "tidak menekan" dan berisiko kick.
+            if key != self.prompt_key:
+                self.prompt_key = key
+                self.prompt_since = now
+                # Hanya bacaan yang nyaris sempurna boleh langsung dipercaya.
+                if score < PROMPT_CONFIRM_SCORE:
+                    return
+            elif now - self.prompt_since < PROMPT_CONFIRM_SEC:
+                return
             # Hormati key_gap antar-tekanan; toleransi kecil untuk jitter polling.
             if (
                 self.cur_key is not None
@@ -725,12 +754,15 @@ class Bot:
                 return
             self.cur_key = key
             self._reset_key_tracking()
-            self.log("Tekan [ %s ] (mini-game #%d, tekanan ke-%d)" % (
-                key, self.catches + 1, self.key_presses))
+            self.log(
+                "Tekan [ %s ] (mini-game #%d, tekanan ke-%d)"
+                % (key, self.catches + 1, self.key_presses)
+            )
             return
         # Tombol belum berganti: kemungkinan tekanan sebelumnya belum masuk.
         # Ulangi tepat pada interval retry_same tanpa batas/backoff, seperti
         # perilaku macro dasar, sampai prompt berganti atau fokus pulih.
+        self.prompt_key = key
         if (
             now - self.last_press >= self.retry_same
             and now - self.last_press_start >= self.key_gap
@@ -747,11 +779,15 @@ class Bot:
         self.open_idx = 0
         self.open_wait = False
         self.stage_time = now
-        self.log("Siklus #%d: buka inventaris (\"/%s\") -> pakai umpan" % (
-            self.cycle_count, self.cfg.get("inventory_command", "i")))
+        self.log(
+            'Siklus #%d: buka inventaris ("/%s") -> pakai umpan'
+            % (self.cycle_count, self.cfg.get("inventory_command", "i"))
+        )
 
     def _enter_inventory(self, now: float):
-        self.set_phase(self.INVENTORY, now, "Inventaris terbuka -> klik Cacing + Gunakan")
+        self.set_phase(
+            self.INVENTORY, now, "Inventaris terbuka -> klik Cacing + Gunakan"
+        )
         self.inv_title_seen = now
         self.inv_step = "BAIT"
         self.inv_step_time = now
@@ -772,11 +808,20 @@ class Bot:
             if now - self.stage_time >= self.open_timeout:
                 self.attempts += 1
                 if self.attempts >= self.open_attempts:
-                    self._fail_cycle(now, "inventaris tidak terbuka setelah %d percobaan" % self.attempts)
+                    self._fail_cycle(
+                        now,
+                        "inventaris tidak terbuka setelah %d percobaan" % self.attempts,
+                    )
                     return
                 box_open = self._chat_box_open(gray)
-                self.log("Inventaris belum terbuka (chat %s) -> ulangi buka chat (%d/%d)" % (
-                    "masih terbuka" if box_open else "tertutup", self.attempts + 1, self.open_attempts))
+                self.log(
+                    "Inventaris belum terbuka (chat %s) -> ulangi buka chat (%d/%d)"
+                    % (
+                        "masih terbuka" if box_open else "tertutup",
+                        self.attempts + 1,
+                        self.open_attempts,
+                    )
+                )
                 if box_open:
                     self.act.press_key("ESC", self.key_hold)
                 self.open_wait = False
@@ -853,7 +898,8 @@ class Bot:
                     return
                 # Jika judul cocok, grid belum diperiksa saat panel dibuka.
                 if not self.cfg.get("bait_cell") and (
-                    self.last_layout is not None or detect_inventory_layout(gray) is not None
+                    self.last_layout is not None
+                    or detect_inventory_layout(gray) is not None
                 ):
                     self._fail_cycle(now, "label Cacing tidak ditemukan di inventaris")
                     return
@@ -875,14 +921,19 @@ class Bot:
                 self.inv_step = "WAIT_CLOSE"
                 self.inv_step_time = now
                 if sc:
-                    self.log("Klik Gunakan di (%d, %d) skor %.2f" % (int(x), int(y), sc))
+                    self.log(
+                        "Klik Gunakan di (%d, %d) skor %.2f" % (int(x), int(y), sc)
+                    )
         elif self.inv_step == "WAIT_CLOSE":
             if now - self.inv_step_time >= self.use_retry:
                 if self.inv_use_retries < 2:
                     self.inv_use_retries += 1
                     self.act.click(self.inv_use_point[0], self.inv_use_point[1])
                     self.inv_step_time = now
-                    self.log("Panel belum tertutup -> klik Gunakan lagi (%d)" % self.inv_use_retries)
+                    self.log(
+                        "Panel belum tertutup -> klik Gunakan lagi (%d)"
+                        % self.inv_use_retries
+                    )
                 else:
                     self._fail_cycle(
                         now, "tombol Gunakan tidak bereaksi (panel tetap terbuka)"
@@ -947,9 +998,13 @@ class Bot:
             elif bar == "bite":
                 self.last_bar = now
                 self.last_bite = now
-                self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)")
+                self.set_phase(
+                    self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)"
+                )
             elif now - self.phase_time > self.pending_timeout:
-                self._fail_cycle(now, "bar MEMANCING tidak muncul setelah umpan dipakai")
+                self._fail_cycle(
+                    now, "bar MEMANCING tidak muncul setelah umpan dipakai"
+                )
             return
 
         if phase == self.CASTING:
@@ -959,7 +1014,9 @@ class Bot:
             elif bar == "bite":
                 self.last_bar = now
                 self.last_bite = now
-                self.set_phase(self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)")
+                self.set_phase(
+                    self.BITE, now, "Ikan menggigit! (tekan tombol sesuai prompt)"
+                )
             elif now - self.last_bar > self.cast_loss:
                 self._fail_cycle(now, "bar MEMANCING hilang tanpa ikan menggigit")
             return
@@ -973,7 +1030,9 @@ class Bot:
                 self.catches += 1
                 self.cycle_failures = 0
                 self.cur_key = None
-                self.set_phase(self.COOLDOWN, now, "Mini-game selesai (total %d)" % self.catches)
+                self.set_phase(
+                    self.COOLDOWN, now, "Mini-game selesai (total %d)" % self.catches
+                )
             return
 
         if phase == self.COOLDOWN:
@@ -989,7 +1048,9 @@ class Bot:
                 return
             if now - self.inv_title_seen >= 0.15:
                 if self.inv_use_clicked:
-                    self.set_phase(self.PENDING, now, "Umpan dipakai -> menunggu bar MEMANCING")
+                    self.set_phase(
+                        self.PENDING, now, "Umpan dipakai -> menunggu bar MEMANCING"
+                    )
                 else:
                     self._fail_cycle(now, "inventaris tertutup sebelum umpan dipakai")
             return
@@ -1001,7 +1062,10 @@ class Bot:
             if now - self.phase_time < self.idle_delay:
                 return
             if self.cycle_failures >= self.max_fail:
-                self.stop("terlalu banyak siklus gagal (%d) - cek posisi/umpan atau fokus jendela" %
-                          self.cycle_failures, ok=False)
+                self.stop(
+                    "terlalu banyak siklus gagal (%d) - cek posisi/umpan atau fokus jendela"
+                    % self.cycle_failures,
+                    ok=False,
+                )
                 return
             self._begin_cycle(now)
