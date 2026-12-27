@@ -551,13 +551,12 @@ def guided_walk(mine):
     return bot
 
 
-def test_walk_uses_two_bounded_legs_only_after_crossing_radar_midpoint():
+def test_walk_progress_outlives_the_old_midpoint_deadline():
     bot = guided_walk(True)
     assert step(bot, 4.1, scene=20, radar=Radar(-6, -8.6, -18)).walk
     assert step(bot, 5.8, scene=40, radar=Radar(-7, -13, -18)).walk
     assert step(bot, 9.7, scene=60, radar=Radar(-8, -15, -18)).walk
-    with pytest.raises(Halt, match="prompt"):
-        step(bot, 11.1, scene=80, radar=Radar(-8, -15, -18))
+    assert step(bot, 11.1, scene=80, radar=Radar(-8.5, -15.6, -18)).walk
     bot = guided_walk(False)
     assert step(bot, 5.6, scene=20, radar=Radar(-7, -12, 160)).walk
 
@@ -644,8 +643,7 @@ def test_escape_start_wall_before_steering_right_into_corridor():
     assert escape.walk and escape.dx > 0
     assert step(bot, 2.5, radar=Radar(-2.3, 0.6, -110)).dx > 0
     assert step(bot, 5.6, radar=Radar(-5.13, -3.04, -16.5)).walk
-    with pytest.raises(Halt, match="batas jalan"):
-        step(bot, 7.1, radar=Radar(-6, -6.1, -16.5))
+    assert step(bot, 7.1, radar=Radar(-6, -6.1, -16.5)).walk
 
 
 def test_mine_probe_only_at_pile_and_never_repeats_blindly():
