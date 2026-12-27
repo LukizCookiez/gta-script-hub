@@ -7,45 +7,9 @@ import cv2
 import numpy as np
 
 from .config import Settings
+from .radar import Radar, RadarLocator
 
 Point = tuple[int, int]
-
-
-@dataclass(frozen=True)
-class Radar:
-    x: float
-    y: float
-    heading: float
-
-
-def _radar(frame: np.ndarray, reference: np.ndarray) -> tuple[Radar | None, str]:
-    # The game client can omit the last two rows and columns at 1080p.
-    if frame.shape[:2] not in ((1080, 1920), (1078, 1918)):
-        return None, f"resolusi={frame.shape[1]}x{frame.shape[0]}"
-    crop = cv2.cvtColor(frame[807:1037, 57:287], cv2.COLOR_BGR2GRAY)
-    north = cv2.matchTemplate(crop, reference[:17, 91:109], cv2.TM_CCOEFF_NORMED)
-    _, score, _, (x, y) = cv2.minMaxLoc(north)
-    radius = math.hypot(x - 106, y - 107)
-    if score < 0.8 or not 87 < radius < 98:
-        return None, f"north={score:.3f},radius={radius:.1f}"
-    angle = math.degrees(math.atan2(106 - x, 107 - y))
-    matrix = cv2.getRotationMatrix2D((99.5, 99), -angle, 1)
-    upright = cv2.warpAffine(crop[15:215, 15:215], matrix, (200, 200))
-    streets = cv2.matchTemplate(
-        reference, upright[46:154, 46:154], cv2.TM_CCOEFF_NORMED
-    )
-    _, score, _, (x, y) = cv2.minMaxLoc(streets)
-    if score < 0.85 or abs(x - 46) > 16 or abs(y - 46) > 24:
-        return None, f"peta={score:.3f},offset=({x - 46},{y - 46})"
-
-    # A single pixel on the map spans most of the interaction area.
-    def offset(left: float, right: float) -> float:
-        curvature = 2 * score - left - right
-        return 0.5 * (right - left) / curvature if curvature > 1e-5 else 0.0
-
-    dx = offset(float(streets[y, x - 1]), float(streets[y, x + 1]))
-    dy = offset(float(streets[y - 1, x]), float(streets[y + 1, x]))
-    return Radar(round(x - 46 + dx, 2), round(y - 46 + dy, 2), round(angle, 1)), ""
 
 
 @dataclass
@@ -225,6 +189,13 @@ def _features(name: str, image: np.ndarray) -> np.ndarray:
     return cv2.subtract(channel, cv2.blur(channel, (9, 9)))
 
 
+def _small_text(image: np.ndarray) -> np.ndarray:
+    # Downsampling merges the one-pixel outlines. Match the wider bright strokes.
+    green = cv2.extractChannel(image, 1)
+    strokes = cv2.subtract(green, cv2.blur(green, (9, 9)))
+    return cv2.convertScaleAbs(cv2.GaussianBlur(strokes, (7, 7), 1.3), alpha=2)
+
+
 def scoreboard(frame: np.ndarray) -> bool:
     # A full checkpoint can look like red rows on black. Require the light
     # divider above the selected row while TAB fades out.
@@ -359,6 +330,7 @@ class Vision:
         self.cfg = cfg
         self.templates = {}
         self.prompts = {}
+        self.small_prompts = {}
         for name in _REGIONS:
             path = cfg.template_dir / f"{name}.png"
             image = cv2.imdecode(
@@ -371,20 +343,27 @@ class Vision:
                 raise ValueError(f"Template tanpa detail: {path}")
             self.templates[name] = template
             if name in ("prompt_mine", "prompt_smelt"):
-                self.prompts[name] = {
-                    s: _features(
-                        name, cv2.resize(image, None, fx=s / 1000, fy=s / 1000)
-                    )
-                    for s in range(800, 1201, 2)
-                }
+                self.prompts[name] = {}
+                self.small_prompts[name] = {}
+                for s in range(800, 1201, 2):
+                    scaled = cv2.resize(image, None, fx=s / 1000, fy=s / 1000)
+                    self.prompts[name][s] = _features(name, scaled)
+                    self.small_prompts[name][s] = _small_text(scaled)
         path = cfg.template_dir / "radar.png"
         self.radar = None
         if path.exists():
-            self.radar = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 0)
-            if self.radar is None or self.radar.shape != (200, 200):
-                raise ValueError("Ukuran radar.png harus 200 Ã— 200.")
+            reference = cv2.imdecode(
+                np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR
+            )
+            if reference is None or reference.shape[:2] != (200, 200):
+                raise ValueError("Ukuran radar.png harus 200 × 200.")
+            self.radar = RadarLocator(reference)
 
     def read(self, frame: np.ndarray, state: str | None = None) -> Observation:
+        client_h, client_w = frame.shape[:2]
+        # 1918×1078 captures omit two border pixels; their HUD is already 1:1.
+        if (client_w, client_h) not in ((1920, 1080), (1918, 1078)):
+            frame = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -392,10 +371,8 @@ class Vision:
         obs = Observation(scene)
         if self.radar is None:
             obs.radar_reason = "radar.png tidak ada"
-        elif self.cfg.mine_turn_deg != 180:
-            obs.radar_reason = "mine_turn_deg bukan 180"
         else:
-            obs.radar, obs.radar_reason = _radar(frame, self.radar)
+            obs.radar, obs.radar_reason = self.radar.read(frame)
         if state == "WALK_TO_MINE":
             # Sample above the player, clear of the white container on the left.
             b, g, r = cv2.split(small[44:72, 112:220].astype(np.int16))
@@ -411,6 +388,7 @@ class Vision:
             if state is not None:
                 if name == "prompt_mine" and state not in (
                     "WALK_TO_MINE",
+                    "WALK_TO_SMELTER",
                     "START_MINING",
                 ):
                     continue
@@ -431,8 +409,11 @@ class Vision:
             if th > crop.shape[0] or tw > crop.shape[1]:
                 raise ValueError(f"Template {name} terlalu besar untuk client {w}x{h}.")
             if name in self.prompts:
+                small_text = client_w < 1700 or client_h < 960
                 score, center = _prompt_match(
-                    _features(name, crop), self.prompts[name], self.cfg.match_threshold
+                    _small_text(crop) if small_text else _features(name, crop),
+                    self.small_prompts[name] if small_text else self.prompts[name],
+                    self.cfg.match_threshold,
                 )
                 obs.scores[name] = score
                 if score >= self.cfg.match_threshold:
@@ -440,10 +421,18 @@ class Vision:
                     if name == "prompt_smelt":
                         obs.smelt_x = (x0 + center) / w
                 continue
-            scores = cv2.matchTemplate(
-                _features(name, crop), template, cv2.TM_CCOEFF_NORMED
-            )
+            features = _features(name, crop)
+            scores = cv2.matchTemplate(features, template, cv2.TM_CCOEFF_NORMED)
             _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if (
+                name == "rock"
+                and score < self.cfg.match_threshold
+                and (th, tw) == (93, 83)
+            ):
+                # Some texture packs replace the rock icon but keep its item label.
+                label = template[72:90, 30:61]
+                text = cv2.matchTemplate(features, label, cv2.TM_CCOEFF_NORMED)
+                score = max(score, cv2.minMaxLoc(text)[1])
             obs.scores[name] = score
             if score < self.cfg.match_threshold:
                 continue
@@ -464,4 +453,15 @@ class Vision:
             obs.target = _target(frame, self.cfg.target_roi)
             obs.green_target = _green_target(frame, self.cfg.target_roi)
             obs.density_fill_px = _density_fill(frame)
+            for attr in ("target", "green_target", "close"):
+                point = getattr(obs, attr)
+                if point is not None:
+                    setattr(
+                        obs,
+                        attr,
+                        (
+                            round(point[0] * client_w / w),
+                            round(point[1] * client_h / h),
+                        ),
+                    )
         return obs

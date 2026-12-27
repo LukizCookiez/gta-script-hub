@@ -217,9 +217,13 @@ def test_stationary_red_reclicks_but_never_closes_before_full_timeout():
     for attempt, when in enumerate((t + 1.11, t + 2.12, t + 3.13), start=1):
         assert step(bot, when, scanner=True, target=red).click == red
         assert bot.reclick_count == attempt
-    assert step(bot, t + 3.14, scanner=True, target=red, close=(1230, 315)).click is None
+    assert (
+        step(bot, t + 3.14, scanner=True, target=red, close=(1230, 315)).click is None
+    )
     for delay in (4.2, 5.3, 6.4, 7.09):
-        assert step(bot, t + delay, scanner=True, target=red, close=(1230, 315)).click != (1230, 315)
+        assert step(
+            bot, t + delay, scanner=True, target=red, close=(1230, 315)
+        ).click != (1230, 315)
     action = step(bot, t + 7.11, scanner=True, target=red, close=(1230, 315))
     assert action.click == (1230, 315)
     assert bot.state == "CLOSE_SCANNER"
@@ -474,9 +478,7 @@ def test_mine_stall_recovers_with_back_left_and_can_run_past_7_5_seconds():
 
 
 def test_mine_stall_retry_budget_is_separate_from_general_retry_limit():
-    bot = Engine(
-        Settings(dx_per_degree=3, retries=0, mine_stall_max_retries=2), print
-    )
+    bot = Engine(Settings(dx_per_degree=3, retries=0, mine_stall_max_retries=2), print)
     bot._start_walk(
         Observation(np.zeros((8, 8), np.uint8), radar=Radar(0, 0, -80)), True
     )
@@ -856,7 +858,7 @@ def test_smelt_retry_off_target_repositions_instead_of_alt():
     assert homing.walk_hold_sec == 0.12 and homing.dx < 0
 
 
-def test_smelt_endgame_taps_from_prompt_edge_then_alts_only_settled_at_target():
+def test_smelt_endgame_releases_w_then_alts_from_the_prompt_window():
     bot = guided_walk(False)
     bot.carrying = True
     edge = step(bot, 4, radar=Radar(-0.12, 0.45, 78.8), prompt_smelt=True)
@@ -867,13 +869,16 @@ def test_smelt_endgame_taps_from_prompt_edge_then_alts_only_settled_at_target():
     stop = step(bot, 4.5, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True)
     assert not stop.walk and not stop.alt and stop.walk_hold_sec is None
     assert not step(bot, 4.6, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True).alt
-    # Still outside the target radius: keep correcting with a short tap.
-    correct = step(bot, 4.9, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True)
-    assert not correct.alt and correct.walk_hold_sec == 0.12 and correct.dx < 0
-    # Prompt at the target: brake first, ALT only after the settle delay.
-    inside = step(bot, 5.4, radar=Radar(0.55, -0.05, 30), prompt_smelt=True)
-    assert not inside.walk and not inside.alt
-    assert step(bot, 5.8, radar=Radar(0.55, -0.05, 30), prompt_smelt=True).alt
+    # The server accepts ALT from a wider area than the radar target, so a
+    # settled prompt still taps here instead of walking past the spot.
+    assert step(bot, 4.9, radar=Radar(0.85, 0.23, 63.7), prompt_smelt=True).alt
+
+    # Prompt at the calibrated target: brake first, ALT only after settling.
+    inside = guided_walk(False)
+    inside.carrying = True
+    brake = step(inside, 2, radar=Radar(0.55, -0.05, 30), prompt_smelt=True)
+    assert not brake.walk and not brake.alt
+    assert step(inside, 2.5, radar=Radar(0.55, -0.05, 30), prompt_smelt=True).alt
 
 
 def test_cycle_completion_resets_smelt_retry_counters():
@@ -978,8 +983,11 @@ def test_nudge_smelt_does_not_push_w_inside_smelter_zone():
     wall = Radar(0.25, -0.18, 45)
     assert not step(bot, 4, radar=wall, prompt_smelt=True).alt
     assert step(bot, 4.4, radar=wall, prompt_smelt=True).alt
-    retry = step(bot, 6.0, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80)
+    retry = step(
+        bot, 6.0, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80
+    )
     assert not retry.walk and not retry.back and not retry.alt
-    settled = step(bot, 6.4, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80)
+    settled = step(
+        bot, 6.4, radar=wall, prompt_smelt=True, smelt_x=0.70, red_fraction=0.80
+    )
     assert settled.alt and not settled.walk
-

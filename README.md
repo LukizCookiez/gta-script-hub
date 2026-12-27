@@ -8,7 +8,11 @@ Developer tetap dapat membuat satu executable portable `gta-script-hub.exe` pada
 
 **Auto Fishing memakai engine dari `macro-sanandreas`**, berikut delapan template dan seluruh preset sumber. Mode lengkap membuka inventaris lewat chat, mencari label Cacing, menekan Gunakan, lalu membaca mini-game N/Y/ALT. Mode Tes umpan dan Mini-game saja juga tersedia. Pilih **Selftest tanpa input game** dari pengaturan kartu untuk menguji dependency, template, urutan input, dan capture tanpa mengirim tombol. Engine menyesuaikan resolusi, DPI, dan mode widescreen lewat koordinat relatif, deteksi struktur, profil kalibrasi (`--calibrate`), serta pacing adaptif; detail dan checklist uji ada di [RESOLUTION_COMPATIBILITY.md](docs/RESOLUTION_COMPATIBILITY.md).
 
-**Auto Mining** juga tersedia di Runner dengan mode dry-run, kalibrasi kamera, dan otomatis. Bot memakai radar untuk mendekati titik peleburan dan menunggu jika peleburan masih berjalan. Skrip lain dapat diimpor melalui Script Library.
+**Auto Mining** tersedia di Runner dengan mode dry-run, kalibrasi kamera, dan otomatis. Mulai di tembok peleburan saat petunjuk ALT dan radar terlihat. Periksa log dry-run: `radar=Radar(...)` menunjukkan posisi dan arah terbaca. Kalibrasi ulang DX bila sensitivitas mouse berubah.
+
+Mode otomatis mengikuti koordinat relatif pada peta tambang. Karakter menekan ALT berkala dalam perjalanan ke batu, melepas input saat pemindai terbuka, lalu berbalik setelah batu terkonfirmasi. ALT baru aktif lagi setelah jeda (bawaan 1,8 detik sejak mulai berjalan pulang) dan karakter menjauh dari gundukan. Di tembok, karakter menyesuaikan posisi dan menunggu panel peleburan selesai. Durasi simulasi hanya berlaku untuk dry-run tanpa radar. Batas tanpa kemajuan menjeda rute bila jarak ke tujuan tidak berkurang.
+
+Deteksi menyesuaikan ukuran gambar dan koordinat klik serta mengenali radar bulat dan oval. Mod yang menyembunyikan arah utara, mengganti tata letak peta, atau mengubah teks panel bisa mengganggu deteksi. Jika radar hilang saat navigasi, mode otomatis melepas tombol dan menjeda sesi bila radar tetap tidak terbaca.
 
 Pemetaan file, perubahan adapter, serta bukti bahwa sumber tetap utuh tersedia di [MIGRATION_AUTOFISH.md](docs/MIGRATION_AUTOFISH.md).
 

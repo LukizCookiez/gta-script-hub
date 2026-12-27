@@ -1709,25 +1709,25 @@ function openMiningSettings() {
         ${hotkey("hotkey_quit", "Keluar dari sesi")}
       </div>
       <div class="field-grid">
-        ${number("walk_mine_sec", "Jalan ke tambang (detik)")}
-        ${number("walk_smelter_sec", "Jalan ke peleburan (detik)")}
+        ${number("walk_mine_sec", "Simulasi ke tambang (detik)")}
+        ${number("walk_smelter_sec", "Simulasi ke peleburan (detik)")}
       </div>
       <label class="checkbox-field"><input type="checkbox" name="stop_on_prompt" ${preset.stop_on_prompt ? "checked" : ""}> Gunakan petunjuk ALT visual untuk menentukan interaksi</label>
-      <p class="field-help">Jika aktif, prompt ALT yang terdeteksi memicu interaksi segera. Perjalanan ke tambang tetap memakai tap ALT sambil berjalan; opsi ini tidak mematikannya.</p>
+      <p class="field-help">Mode otomatis mengikuti posisi dan arah di radar. Durasi simulasi hanya berlaku untuk dry-run tanpa radar. Jika radar tidak terbaca saat mode otomatis, skrip akan dijeda.</p>
       <details>
         <summary>Putaran, deteksi dan batas waktu</summary>
         <div class="field-grid">
-          ${number("mine_turn_deg", "Putar ke tambang (°)")}
+          ${number("mine_turn_deg", "Simulasi putaran ke tambang (°)")}
           ${number("turn_step_deg", "Sudut per langkah (°)")}
-          ${number("zone_extra_sec", "Lanjut di zona merah (detik)")}
+          ${number("zone_extra_sec", "Simulasi zona merah (detik)")}
           ${number("match_threshold", "Ambang kecocokan (0,8–1)")}
           ${number("target_timeout_sec", "Tunggu target merah (detik)")}
           ${number("smelt_timeout_sec", "Tunggu peleburan (detik)")}
-          ${number("max_walk_sec", "Batas jalan total (detik)")}
+          ${number("max_walk_sec", "Batas tanpa kemajuan (detik)")}
           ${number("mine_stall_recovery_sec", "Pemulihan macet (detik)")}
           ${number("mine_stall_max_retries", "Batas pemulihan macet")}
         </div>
-        <p class="field-help">Estimasi jalan membantu menandai kemajuan rute; radar dan prompt menentukan interaksi. Peleburan kini mencoba ALT berkala sambil berjalan ke zona, lalu berhenti mengirim ALT ketika panel aktif.</p>
+        <p class="field-help">ALT ditekan berkala menuju batu dan berhenti saat pemindai terbuka. Setelah mendapat batu, karakter berbalik dan menjauh dari gundukan sebelum menekan ALT lagi menuju peleburan.</p>
         <label class="checkbox-field"><input type="checkbox" name="save_debug_frames" ${preset.save_debug_frames ? "checked" : ""}> Simpan PNG saat deteksi gagal. Gambar bisa memuat chat.</label>
       </details>
       <p id="modal-error" class="form-error" role="alert"></p>

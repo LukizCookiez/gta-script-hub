@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 import pytest
+from pathlib import Path
 
 from automine.config import Settings
 from automine.engine import Action, Engine, Halt
@@ -65,6 +66,23 @@ def test_return_turn_uses_short_arc_and_never_needs_beacon():
     assert bot.state == "WAIT_SMELTING"
 
 
+def test_smelter_alt_continues_through_the_final_wall_stretch():
+    # Live run new4 stopped tapping ALT at y >= -2.7 and then tapped once at
+    # (0.4, 0.2), where the server ignored it although the prompt was drawn.
+    # Keep tapping while the last metres close so a narrower ALT radius is hit.
+    bot = live()
+    bot._start_walk(observe(Radar(-2.5, -6, 160)), False)
+    for t, y in [(2, -4.5), (2.6, -3.2), (3.2, -2.2), (4, -1.4)]:
+        action = bot.step(t, observe(Radar(-0.4, y, 0)))
+        assert action.walk and action.alt, (t, action)
+    # Close to the target the engine brakes with short W taps instead of ALT.
+    tap = bot.step(5, observe(Radar(-0.4, -0.6, 0)))
+    assert not tap.walk and not tap.alt and tap.walk_hold_sec == 0.12
+    stop = bot.step(5.4, observe(smelter=True, radar=Radar(-0.3, -0.4, 0)))
+    assert not stop.walk and not stop.alt
+    assert bot.state == "WAIT_SMELTING"
+
+
 def test_turn_across_north_wrap_and_loss_of_radar():
     bot = live()
     bot._enter("TURN_TO_SMELTER")
@@ -83,6 +101,44 @@ def test_mine_alt_continues_at_prompt_until_scanner():
     assert not bot.step(5.1, pile).alt
     assert bot.step(5.3, pile).alt
     assert bot.step(5.6, observe(scanner=True)) == Action()
+
+
+def test_startup_while_facing_away_turns_back_to_the_wall():
+    bot = live()
+    turn = bot.step(0, observe(Radar(0.3, -0.12, 100)))
+    assert turn.dx < 0 and not turn.alt
+    assert bot.state == "CHECK_INITIAL_ROCK"
+    still = bot.step(1.5, observe(Radar(0.35, -0.1, 60)))
+    assert still.dx < 0 and not still.alt
+    started = bot.step(2.2, observe(Radar(0.3, -0.1, 0.4), prompt_smelt=True))
+    assert started.dx and bot.state == "VERIFY_UNSTUCK"
+
+
+def test_wall_arrival_faces_smelter_before_pressing_alt():
+    # Live run new2 walked up to the wall but stopped facing 103 deg; ALT did
+    # nothing, so the panel never opened. Turn back to the wall first.
+    bot = live()
+    bot._enter("WALK_TO_SMELTER")
+    away = observe(Radar(0.37, -0.1, 103))
+    turn = bot.step(0.5, away)
+    assert turn.dx < 0 and not turn.alt and not turn.walk
+    turn = bot.step(1.3, observe(Radar(0.4, -0.12, 88)))
+    assert turn.dx < 0 and not turn.alt
+    settle = bot.step(2.1, observe(Radar(0.3, -0.16, 0.4), prompt_smelt=True))
+    assert not settle.alt and not settle.walk
+    alt = bot.step(2.6, observe(Radar(0.3, -0.16, 0.4), prompt_smelt=True))
+    assert alt.alt and not alt.walk
+    assert bot.state == "START_SMELTING"
+
+
+def test_frozen_camera_at_the_wall_halts_instead_of_pressing_alt():
+    bot = live()
+    bot._enter("WALK_TO_SMELTER")
+    still = observe(Radar(0.3, -0.1, 120))
+    bot.step(0.5, still)
+    with pytest.raises(Halt, match="kalibrasi DX"):
+        for t in range(1, 20):
+            bot.step(t, still)
 
 
 def test_stalled_final_approach_is_bounded_even_with_prompt():
@@ -139,3 +195,16 @@ def test_popup_label_survives_replaced_rock_texture():
     patch[:71] = (125, 60, 15)
     paste(frame, 1011, 833, patch)
     assert Vision(Settings()).read(frame, "CONFIRM_ROCK").rock
+
+
+def test_alt_banner_over_minimap_keeps_radar_locked():
+    # Low-texture packs draw the "Tekan ALT" line across the oval minimap.
+    # That banner costs ~0.1 of the lot score; the position must still lock.
+    fixture = Path(__file__).parent / "fixtures" / "lowtex_mine_radar.png"
+    frame = np.full((1080, 1920, 3), 128, np.uint8)
+    frame[780:1080, 60:440] = cv2.imread(str(fixture))
+    obs = Vision(Settings()).read(frame)
+    assert obs.radar, obs.radar_reason
+    assert obs.radar.x == pytest.approx(-8.9, abs=1.5)
+    assert obs.radar.y == pytest.approx(-16.8, abs=1.5)
+    assert abs(obs.radar.heading - 97.4) <= 2
