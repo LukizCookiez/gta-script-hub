@@ -1,5 +1,15 @@
 # Verifikasi rilis
 
+## Verifikasi 1.4.1
+
+Tanggal: 27 Desember 2026. Windows x64, Python 3.13.1. Installer rilis 1.4.1 dibuat oleh workflow Release pada tag `v1.4.1`; hasil run CI belum diamati saat catatan ini ditulis.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Regresi | Pytest `tests/autofish` 339 lulus. Suite penuh 817 lulus, 5 dilewati pada 1.4.0; perubahan 1.4.1 hanya menyentuh `autofish/bot.py`. `ruff check autofish` lulus. |
+| Uji langsung Auto Fishing | GTA:SA:MP 1920x1080 dengan mod tekstur low. Siklus inventaris (Cacing skor 0.91, Gunakan skor 0.94), umpan terpakai, ikan menggigit, mini-game ditekan sampai selesai. Chat "Kamu tidak menekan tombol selama ... detik" tidak muncul selama 50 tekanan. Sebelum perbaikan, satu prompt bisa ditekan dengan tombol berbeda (Y, ALT, Y, ALT) dalam 2 detik. |
+| Batas uji ini | Belum menguji mini-game sampai ikan benar-benar masuk inventaris di sesi panjang, fokus jendela saat launcher lain aktif (`omp-launcher.exe` sempat merebut fokus), instalasi 1.4.1 di laptop pengguna, dan penandatanganan sertifikat. |
+
 ## Verifikasi 1.4.0
 
 Tanggal: 27 Desember 2026. Windows x64, Python 3.13.1, PyInstaller 6.20.0. Installer rilis 1.4.0 dibuat oleh workflow Release pada tag `v1.4.0`; hasil run CI belum diamati saat catatan ini ditulis.

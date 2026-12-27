@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.1: Auto Fishing menekan tombol setelah bacaan stabil
+
+- Tombol mini-game memancing hanya ditekan setelah terbaca sama pada dua frame berurutan (0,12 detik), atau langsung bila bacaan hampir sempurna (skor 0,90). Salah baca satu frame karena mod/resolusi tidak lagi mengirim tombol yang salah.
+- Pengulangan tombol yang sama tetap memakai `retry_same_key_ms` 550 ms, jadi irama tekanan tidak berubah dan tidak memicu spam.
+- Verifikasi: 339 tes Auto Fishing lulus, `ruff` bersih, dan uji langsung di GTA:SA:MP 1920 x 1080 tidak lagi memunculkan chat "Kamu tidak menekan tombol selama ... detik" selama mini-game. Auto Mining tidak diubah.
+
 ## v1.4.0: Auto Mining mengikuti radar, bukan timer
 
 - Auto Mining membaca bingkai minimap, huruf N, dan pola halaman langsung, sehingga tetap mengenali posisi dan arah pada mod grafik low-texture dengan radar bulat maupun oval.
